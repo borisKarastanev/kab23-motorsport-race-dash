@@ -292,14 +292,18 @@ step "Naming USB serial adapters"
 # the Arduino Uno analog bridge (fuel level etc.). A genuine Uno enumerates as
 # ttyACM* exactly like the CAN adapter, so "/dev/ttyACM0" could be either, and
 # slcand grabbing the Uno means no CAN at all. Give each a stable name instead:
-#   /dev/race-dash-analog — Uno-class boards: Arduino 2341/2a03, CH340 1a86
+#   /dev/race-dash-analog — genuine Arduino (2341/2a03), or a CH340 Uno clone
+#                           (WCH 1a86, ttyUSB only — newer WCH chips such as
+#                           the CH343 enumerate as ttyACM and may be anything,
+#                           including a CAN adapter). Fit only one CH340 device.
 #   /dev/race-dash-can    — any other ttyACM device (the CAN adapter)
 # Matched on ENV{ID_VENDOR_ID} (set by 60-serial.rules' usb_id import) because
 # a negative match on ATTRS{} is true for any parent lacking the attribute.
 sudo mkdir -p /etc/udev/rules.d
 sudo tee /etc/udev/rules.d/99-race-dash-serial.rules > /dev/null << 'RULES'
-SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="2341|2a03|1a86", SYMLINK+="race-dash-analog"
-SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}!="2341|2a03|1a86", SYMLINK+="race-dash-can"
+SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="2341|2a03", SYMLINK+="race-dash-analog"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ENV{ID_VENDOR_ID}=="1a86", SYMLINK+="race-dash-analog"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}!="2341|2a03", SYMLINK+="race-dash-can"
 RULES
 sudo udevadm control --reload
 # Re-run the rules on adapters already plugged in (USB ttys only — no need to

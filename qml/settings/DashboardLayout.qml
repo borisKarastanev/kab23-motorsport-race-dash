@@ -155,6 +155,9 @@ Item {
                     Layout.fillWidth: true
                     text: {
                         const ch = "A" + dashConfig.fuelChannel
+                        // The bridge is only opened while the gauge is on.
+                        if (!dashConfig.fuelVisible)
+                            return ch + "  ·  ENABLE TO READ THE ANALOG BRIDGE"
                         if (!analogModel.connected)
                             return ch + "  ·  ANALOG BRIDGE NOT CONNECTED"
                         const raw = dashConfig.fuelClusterConnected || analogModel.fuelOhms < 0
@@ -165,7 +168,8 @@ Item {
                                 : analogModel.fuelFault
                         return ch + "  ·  " + raw + analogModel.fuelVolts.toFixed(2) + " V  ·  " + reading
                     }
-                    color: analogModel.connected && analogModel.fuelValid ? "#888888" : "#aa6600"
+                    color: !dashConfig.fuelVisible ? "#555555"
+                         : analogModel.connected && analogModel.fuelValid ? "#888888" : "#aa6600"
                     font.pixelSize: 10
                     font.family: "monospace"
                     wrapMode: Text.WordWrap

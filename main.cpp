@@ -128,6 +128,11 @@ int main(int argc, char *argv[])
     QObject::connect(analogProvider.get(), &IAnalogProvider::connectedChanged,
                      &analogModel, &AnalogModel::onConnectedChanged,
                      Qt::QueuedConnection);
+    // The bridge is only looked for while the fuel gauge (today the only
+    // analog consumer) is enabled — a dash without one never opens a port.
+    analogProvider->setEnabled(dashConfig.fuelVisible());
+    QObject::connect(&dashConfig, &DashConfig::fuelVisibleChanged, analogProvider.get(),
+                     [&dashConfig, p = analogProvider.get()] { p->setEnabled(dashConfig.fuelVisible()); });
 
     // RaceBox provider
     std::unique_ptr<IRaceBoxProvider> raceBoxProvider;

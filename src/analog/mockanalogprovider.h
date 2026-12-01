@@ -13,7 +13,10 @@ class DashConfig;
 //   MOCK_FUEL_LITERS=<n>     hold a fixed level (otherwise: drain full → empty
 //                            over ~5 min, then refill)
 //   MOCK_FUEL_FAULT=open     sender open circuit
-//   MOCK_FUEL_FAULT=short    sender shorted to ground
+//   MOCK_FUEL_FAULT=short    sender shorted to ground → SHORT. In factory-
+//                            cluster mode a short reads 0 V, which can't be
+//                            told from an unpowered cluster, so it shows
+//                            NO SIGNAL there (see AnalogModel::classifyFault)
 //
 // Slosh is simulated as a ±3 % oscillation plus jitter, which the model's
 // damping should flatten.

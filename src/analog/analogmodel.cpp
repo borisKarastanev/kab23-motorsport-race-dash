@@ -73,6 +73,15 @@ double AnalogModel::channelVolts(int ch) const
     return m_ch[ch].volts;
 }
 
+quint8 AnalogModel::validMask() const
+{
+    quint8 mask = 0;
+    for (int i = 0; i < AnalogScaling::kChannels; ++i)
+        if (channelValid(i))
+            mask |= quint8(1u << i);
+    return mask;
+}
+
 bool AnalogModel::channelValid(int ch) const
 {
     if (ch < 0 || ch >= AnalogScaling::kChannels || m_ch[ch].lastMs < 0)
@@ -106,6 +115,7 @@ void AnalogModel::ingest(const AnalogScaling::Sample &s, qint64 nowMs)
         m_ch[i].lastMs = nowMs;
     }
     m_dirty |= kDirtyChannels;
+    m_lastValidMask = validMask();
 
     const int ch = m_config->fuelChannel();
     if (ch < 0 || ch >= AnalogScaling::kChannels)
@@ -156,6 +166,14 @@ void AnalogModel::ingest(const AnalogScaling::Sample &s, qint64 nowMs)
 void AnalogModel::tick(qint64 nowMs)
 {
     m_nowMs = nowMs;
+    // channelValid() depends on the clock, so a channel going stale changes it
+    // with no new frame arriving — tell QML bindings that read it.
+    const quint8 mask = validMask();
+    if (mask != m_lastValidMask) {
+        m_lastValidMask = mask;
+        m_dirty |= kDirtyChannels;
+    }
+
     const int ch = m_config->fuelChannel();
     const bool stale = ch < 0 || ch >= AnalogScaling::kChannels || m_ch[ch].lastMs < 0
                        || (nowMs - m_ch[ch].lastMs) > kStaleMs;
@@ -174,6 +192,7 @@ void AnalogModel::onConnectedChanged(bool c)
         return;
     m_connected = c;
     m_dirty |= kDirtyConn | kDirtyChannels;
+    m_lastValidMask = validMask();
     if (!c)
         setFuelValid(false, QStringLiteral("NO SIGNAL"));
 }
@@ -192,14 +211,16 @@ void AnalogModel::setFuelValid(bool v, const QString &fault)
 
 void AnalogModel::updateLow()
 {
-    bool low = false;
     if (m_fuelValid) {
         const double liters = m_fuelFraction * capacity();
         const double thr = m_config->fuelLowWarningLiters();
         // Hysteresis: once low, the level must climb kLowHysteresisL above the
         // threshold to clear, so slosh around the line can't flicker the alarm.
-        low = m_fuelLow ? liters < thr + kLowHysteresisL : liters < thr;
+        // Evaluated from the latched state, which an invalid spell leaves alone.
+        m_lowLatched = m_lowLatched ? liters < thr + kLowHysteresisL : liters < thr;
     }
+    // An invalid reading is never shown as low, but keeps the latch.
+    const bool low = m_fuelValid && m_lowLatched;
     if (low != m_fuelLow) {
         m_fuelLow = low;
         m_dirty |= kDirtyLow;

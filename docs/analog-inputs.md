@@ -96,8 +96,11 @@ Pull-up mode doesn't need this.
 
 - It installs `qt6-serialport-dev`.
 - It installs `/etc/udev/rules.d/99-race-dash-serial.rules`:
-  - Uno-class boards (USB vendor 2341, 2a03, or 1a86 for CH340 clones) get
-    **`/dev/race-dash-analog`**.
+  - Genuine Arduino boards (USB vendor 2341 or 2a03), and CH340 Uno clones
+    (vendor 1a86, `ttyUSB` only), get **`/dev/race-dash-analog`**. Newer WCH
+    chips such as the CH343 also use vendor 1a86 but appear as `ttyACM`, and
+    may be something else entirely, so they are left alone. Fit only one CH340
+    device.
   - Any other `ttyACM*` device (the USB2CANFD) gets **`/dev/race-dash-can`**.
     `can0.service` now binds to that name instead of `/dev/ttyACM0`, because a
     genuine Uno is also a `ttyACM` device.
@@ -110,8 +113,18 @@ ls -l /dev/race-dash-*                   # both symlinks present
 journalctl -u bmw-e46-dash | grep dash.analog
 ```
 
-If the Uno is unplugged, the dash retries every 2 s. The Fuel card's readout
-shows `ANALOG BRIDGE NOT CONNECTED` and the gauge shows `--` / `NO SIGNAL`.
+**The dash only looks for the bridge while the FUEL gauge is enabled.** With
+it off, the dash never scans for or opens a serial port, so a car without an
+Uno is unaffected. The card's readout then says `ENABLE TO READ THE ANALOG
+BRIDGE`.
+
+With FUEL enabled and the Uno unplugged, the dash retries every 2 s, then
+every 10 s after five misses. The readout shows `ANALOG BRIDGE NOT CONNECTED`
+and the gauge shows `--` / `NO SIGNAL`. If a port opens but no valid line
+arrives within 4 s, the log says why once (no bytes at all, or bytes that
+don't parse), and the dash closes and retries the port. Retry details are
+debug-level; to see them, start the dash with
+`QT_LOGGING_RULES="dash.analog.debug=true"`.
 
 ## 5. Calibrating on the car
 
@@ -169,7 +182,7 @@ MOCK_FUEL_FAULT=open ./bmw-e46-dash --mock         # or: short
 # Real serial parser, fed by a simulated Uno on a pseudo-terminal:
 python3 tools/analog-sim.py --liters 62,46.5,31,15.5,5,0 --hold 50
 #   → prints "PTY: /dev/ttys00N" and the expected Ω / V / counts per level
-DASH_ANALOG_PORT=/dev/ttys00N ./bmw-e46-dash --mock
+DASH_ANALOG_PORT=/dev/ttys00N ./bmw-e46-dash --mock   # then enable FUEL in Settings
 python3 tools/analog-sim.py --table-only --mode cluster   # just the expected values
 ```
 

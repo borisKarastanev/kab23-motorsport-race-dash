@@ -20,8 +20,12 @@
 // genuine Uno (DTR), so the Pi sees the banner on every connect.
 //
 // Flash: Arduino IDE (Board: "Arduino Uno") or
+//   arduino-cli board list                      # find the Uno's port first
 //   arduino-cli compile --fqbn arduino:avr:uno firmware/analog-bridge
-//   arduino-cli upload  --fqbn arduino:avr:uno -p /dev/ttyACM0 firmware/analog-bridge
+//   arduino-cli upload  --fqbn arduino:avr:uno -p <port> firmware/analog-bridge
+// On the Pi use -p /dev/race-dash-analog, never a bare /dev/ttyACM0: the
+// USB2CANFD CAN adapter is also a ttyACM device. Stop bmw-e46-dash first —
+// the upload needs the port to itself.
 //
 // SIMULATION MODE — jumper D2 to GND (read at reset), or set FORCE_SIMULATION
 // to true. The analog pins are ignored and A0 replays a scripted E36 fuel

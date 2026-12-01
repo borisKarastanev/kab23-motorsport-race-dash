@@ -5,16 +5,28 @@
 #include <QSerialPortInfo>
 
 namespace {
-// USB vendor IDs of Uno-class boards: genuine Arduino (two vendor IDs over the
-// years) and the WCH CH340 used by most clones.
-constexpr quint16 kKnownVids[] = { 0x2341, 0x2A03, 0x1A86 };
+// Genuine Arduino boards (two vendor IDs over the years) — unambiguous.
+constexpr quint16 kArduinoVids[] = { 0x2341, 0x2A03 };
+// WCH. Its CH340 (Uno clones) enumerates as ttyUSB; newer WCH chips such as
+// the CH343/CH9102 enumerate as ttyACM and may be something else entirely
+// (e.g. a CAN adapter), so this vendor only counts on a ttyUSB port.
+constexpr quint16 kWchVid = 0x1A86;
+
+bool looksLikeBridge(const QSerialPortInfo &info)
+{
+    if (!info.hasVendorIdentifier())
+        return false;
+    for (quint16 vid : kArduinoVids)
+        if (info.vendorIdentifier() == vid)
+            return true;
+    return info.vendorIdentifier() == kWchVid && info.portName().startsWith(QLatin1String("ttyUSB"));
+}
 } // namespace
 
 ArduinoAnalogProvider::ArduinoAnalogProvider(const QString &portOverride, QObject *parent)
     : IAnalogProvider(parent)
     , m_portOverride(portOverride)
 {
-    m_reopenTimer.setInterval(kReopenMs);
     m_reopenTimer.setSingleShot(true);
     connect(&m_reopenTimer, &QTimer::timeout, this, &ArduinoAnalogProvider::tryOpen);
 
@@ -34,8 +46,10 @@ ArduinoAnalogProvider::~ArduinoAnalogProvider()
 void ArduinoAnalogProvider::start()
 {
     m_running = true;
-    tryOpen();
-    m_watchdog.start();
+    if (m_enabled) {
+        m_watchdog.start();
+        tryOpen();
+    }
 }
 
 void ArduinoAnalogProvider::stop()
@@ -46,6 +60,26 @@ void ArduinoAnalogProvider::stop()
     closePort("stopped");
 }
 
+void ArduinoAnalogProvider::setEnabled(bool enabled)
+{
+    if (enabled == m_enabled)
+        return;
+    m_enabled = enabled;
+    if (!enabled) {
+        m_reopenTimer.stop();
+        m_watchdog.stop();
+        closePort("analog inputs disabled");
+        return;
+    }
+    // Fresh start: fast retries and one round of log messages again.
+    m_misses = 0;
+    m_loggedMissing = m_loggedOpenFailure = m_loggedStuck = false;
+    if (m_running) {
+        m_watchdog.start();
+        tryOpen();
+    }
+}
+
 QString ArduinoAnalogProvider::resolvePortName() const
 {
     if (!m_portOverride.isEmpty())
@@ -53,27 +87,32 @@ QString ArduinoAnalogProvider::resolvePortName() const
     if (QFileInfo::exists(QString::fromLatin1(kDefaultPort)))
         return QString::fromLatin1(kDefaultPort);
     const auto ports = QSerialPortInfo::availablePorts();
-    for (const QSerialPortInfo &info : ports) {
-        if (!info.hasVendorIdentifier()) continue;
-        for (quint16 vid : kKnownVids)
-            if (info.vendorIdentifier() == vid)
-                return info.systemLocation();
-    }
+    for (const QSerialPortInfo &info : ports)
+        if (looksLikeBridge(info))
+            return info.systemLocation();
     return QString();
+}
+
+void ArduinoAnalogProvider::scheduleRetry()
+{
+    if (!active())
+        return;
+    ++m_misses;
+    m_reopenTimer.start(m_misses <= kFastRetries ? kReopenMs : kSlowReopenMs);
 }
 
 void ArduinoAnalogProvider::tryOpen()
 {
-    if (!m_running || m_port.isOpen())
+    if (!active() || m_port.isOpen())
         return;
 
     const QString name = resolvePortName();
     if (name.isEmpty()) {
         if (!m_loggedMissing) {
-            qCInfo(lcAnalog) << "No analog bridge found — retrying every" << kReopenMs << "ms";
+            qCInfo(lcAnalog) << "No analog bridge found — retrying";
             m_loggedMissing = true;
         }
-        m_reopenTimer.start();
+        scheduleRetry();
         return;
     }
 
@@ -84,27 +123,35 @@ void ArduinoAnalogProvider::tryOpen()
     m_port.setStopBits(QSerialPort::OneStop);
     m_port.setFlowControl(QSerialPort::NoFlowControl);
     if (!m_port.open(QIODevice::ReadOnly)) {
-        if (!m_loggedMissing) {
+        // onError() stays quiet for failed opens; this is the one place that
+        // reports them, once per episode.
+        if (!m_loggedOpenFailure) {
             qCWarning(lcAnalog) << "Cannot open" << name << "—" << m_port.errorString();
-            m_loggedMissing = true;
+            m_loggedOpenFailure = true;
         }
-        m_reopenTimer.start();
+        scheduleRetry();
         return;
     }
-    m_loggedMissing = false;
     m_buffer.clear();
     m_badLines = 0;
     m_bytesSinceOpen = 0;
-    m_warnedNoData = false;
     m_lastGood.invalidate();
     m_openedAt.start();
-    qCInfo(lcAnalog) << "Opened analog bridge on" << name;
+    // After a "stuck" warning the close/reopen cycle repeats quietly (debug),
+    // so a dead bridge costs one line in the device log, not one per retry.
+    if (m_loggedStuck)
+        qCDebug(lcAnalog) << "Reopened" << name;
+    else
+        qCInfo(lcAnalog) << "Opened analog bridge on" << name;
 }
 
 void ArduinoAnalogProvider::closePort(const char *reason)
 {
     if (m_port.isOpen()) {
-        qCInfo(lcAnalog) << "Closing analog bridge:" << reason;
+        if (m_loggedStuck)
+            qCDebug(lcAnalog) << "Closing analog bridge:" << reason;
+        else
+            qCInfo(lcAnalog) << "Closing analog bridge:" << reason;
         m_port.close();
     }
     m_buffer.clear();
@@ -148,42 +195,59 @@ void ArduinoAnalogProvider::onReadyRead()
 
 void ArduinoAnalogProvider::onError(QSerialPort::SerialPortError error)
 {
-    if (error == QSerialPort::NoError)
+    // A failed open() also lands here (Permission/DeviceNotFound/OpenError);
+    // tryOpen() reports and retries those itself. Logging them here too would
+    // bypass its once-per-episode guard and repeat a warning every retry.
+    if (error == QSerialPort::NoError || !m_port.isOpen())
         return;
-    // ResourceError = the device went away (USB unplugged / re-enumerated).
+    // ResourceError on an open port = the device went away (USB unplugged).
     qCWarning(lcAnalog) << "Serial error" << error << m_port.errorString();
     if (error == QSerialPort::ResourceError || error == QSerialPort::PermissionError
         || error == QSerialPort::DeviceNotFoundError) {
         closePort("serial error");
-        if (m_running)
-            m_reopenTimer.start();
+        m_misses = 0; // it was there a moment ago — look again quickly
+        scheduleRetry();
     }
 }
 
 void ArduinoAnalogProvider::onWatchdog()
 {
+    if (!active())
+        return;
+
     if (m_connected && m_lastGood.isValid() && m_lastGood.elapsed() > kSilenceMs) {
         qCWarning(lcAnalog) << "Analog bridge silent for" << m_lastGood.elapsed() << "ms";
         setConnected(false);
     }
-    // Port open but never connected: say which of the two failure modes it is,
-    // once per open. "No bytes" points at the device (wrong port, firmware not
-    // running); "bytes but no valid frame" points at the protocol (baud,
-    // firmware version).
-    if (!m_connected && !m_warnedNoData && m_port.isOpen() && m_openedAt.isValid()
-        && m_openedAt.elapsed() > kNoDataWarnMs) {
-        m_warnedNoData = true;
-        if (m_bytesSinceOpen == 0)
-            qCWarning(lcAnalog) << "No data from" << m_port.portName() << "after"
-                                << kNoDataWarnMs << "ms — is the analog bridge firmware running on this port?";
-        else
-            qCWarning(lcAnalog) << "Received" << m_bytesSinceOpen << "bytes from" << m_port.portName()
-                                << "but no valid frame — wrong baud rate or firmware version?";
+
+    // Open but no valid frame for kStuckMs (since opening, or since the last
+    // frame): say which failure it is, then close and retry. Closing releases
+    // a port that isn't the bridge at all, and re-opening resets an Uno.
+    if (m_port.isOpen() && !m_connected) {
+        const qint64 quietMs = m_lastGood.isValid() ? m_lastGood.elapsed() : m_openedAt.elapsed();
+        if (quietMs > kStuckMs) {
+            if (!m_loggedStuck) {
+                m_loggedStuck = true;
+                if (m_lastGood.isValid())
+                    qCWarning(lcAnalog) << "Analog bridge on" << m_port.portName()
+                                        << "stopped sending — reopening";
+                else if (m_bytesSinceOpen == 0)
+                    qCWarning(lcAnalog) << "No data from" << m_port.portName() << "after" << kStuckMs
+                                        << "ms — is the analog bridge firmware running on this port?";
+                else
+                    qCWarning(lcAnalog) << "Received" << m_bytesSinceOpen << "bytes from"
+                                        << m_port.portName()
+                                        << "but no valid frame — wrong baud rate or firmware version?";
+            }
+            closePort("no valid data");
+            scheduleRetry();
+            return;
+        }
     }
 
     // A port that vanished without an error (some USB stacks) — retry.
-    if (m_running && !m_port.isOpen() && !m_reopenTimer.isActive())
-        m_reopenTimer.start();
+    if (!m_port.isOpen() && !m_reopenTimer.isActive())
+        scheduleRetry();
 }
 
 void ArduinoAnalogProvider::setConnected(bool c)
@@ -191,6 +255,12 @@ void ArduinoAnalogProvider::setConnected(bool c)
     if (c == m_connected)
         return;
     m_connected = c;
+    if (c) {
+        // A healthy bridge ends the failure episode: fast retries and fresh
+        // warnings next time something goes wrong.
+        m_misses = 0;
+        m_loggedMissing = m_loggedOpenFailure = m_loggedStuck = false;
+    }
     qCInfo(lcAnalog) << (c ? "Analog bridge connected" : "Analog bridge disconnected");
     emit connectedChanged(c);
 }

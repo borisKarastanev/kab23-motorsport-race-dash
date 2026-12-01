@@ -92,6 +92,7 @@ private:
     QString classifyFault(double raw) const; // "" | "OPEN" | "SHORT" | "NO SIGNAL"
     void   setFuelValid(bool v, const QString &fault);
     void   updateLow();
+    quint8 validMask() const; // bit i = channelValid(i)
     void   emitNotifications();
 
     const DashConfig *m_config;
@@ -114,7 +115,12 @@ private:
     QString m_fuelFault = QStringLiteral("NO SIGNAL");
     QString m_pendingFault;
     qint64  m_pendingFaultSinceMs = -1;
-    bool    m_fuelLow = false;
+    bool    m_fuelLow = false;      // exposed: latched && currently valid
+    // Hysteresis state, kept across invalid periods so a brief dropout while
+    // low doesn't reset it (8.5 L with an 8 L threshold must stay low after a
+    // 1 s NO SIGNAL blip, not need to fall below 8 L again).
+    bool    m_lowLatched = false;
+    quint8  m_lastValidMask = 0;
 
     enum Dirty : quint8 { kDirtyConn = 1, kDirtyFuel = 2, kDirtyLow = 4, kDirtyChannels = 8 };
     quint8 m_dirty = 0;

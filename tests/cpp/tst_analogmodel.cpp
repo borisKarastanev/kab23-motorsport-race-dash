@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QSignalSpy>
 #include <QCoreApplication>
 #include <QFile>
 #include <QSettings>
@@ -69,6 +70,8 @@ private slots:
     void openAndShortAreDebounced();
     void disconnectInvalidates();
     void lowFuelHasHysteresis();
+    void lowFuelLatchSurvivesDropout();
+    void staleChannelNotifiesBindings();
     void clusterModeReadsVolts();
     void capacityChangeRescalesLiters();
 };
@@ -198,6 +201,50 @@ void TestAnalogModel::lowFuelHasHysteresis()
     // An invalid reading is never "low".
     m.tick(10000);
     QCOMPARE(m.fuelLow(), false);
+}
+
+void TestAnalogModel::lowFuelLatchSurvivesDropout()
+{
+    seedFuel({ { "DampingSec", 0 }, { "LowWarningLiters", 8 } });
+    DashConfig cfg;
+    AnalogModel m(&cfg);
+
+    m.ingest(frameFor(cfg, 7.5), 0);
+    m.ingest(frameFor(cfg, 8.5), 50);   // inside the band — still low
+    QVERIFY(m.fuelLow());
+
+    m.tick(5000);                        // 1 s+ without frames → NO SIGNAL
+    QCOMPARE(m.fuelValid(), false);
+    QCOMPARE(m.fuelLow(), false);        // never shown low while invalid…
+
+    m.ingest(frameFor(cfg, 8.5), 6000);  // …but the latch survived: back to low
+    QVERIFY(m.fuelValid());
+    QVERIFY(m.fuelLow());
+
+    m.ingest(frameFor(cfg, 9.2), 6050);  // still clears at threshold + 1 L
+    QCOMPARE(m.fuelLow(), false);
+}
+
+void TestAnalogModel::staleChannelNotifiesBindings()
+{
+    DashConfig cfg;
+    AnalogModel m(&cfg);
+    QSignalSpy spy(&m, &AnalogModel::channelsChanged);
+
+    m.onConnectedChanged(true);
+    m.ingest(frameFor(cfg, 31.0), 0);
+    m.flushNotifications();
+    QVERIFY(m.channelValid(0));
+    spy.clear();
+
+    m.tick(500);                         // still fresh — nothing to report
+    m.flushNotifications();
+    QCOMPARE(spy.count(), 0);
+
+    m.tick(AnalogModel::kStaleMs + 1);   // stale with no new frame
+    m.flushNotifications();
+    QCOMPARE(m.channelValid(0), false);
+    QCOMPARE(spy.count(), 1);
 }
 
 void TestAnalogModel::clusterModeReadsVolts()
