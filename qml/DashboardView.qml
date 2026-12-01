@@ -104,6 +104,7 @@ Item {
             { key: "oiltemp",  visible: dashConfig.oilTempVisible,  pos: dashConfig.oilTempPosition },
             { key: "gear",     visible: dashConfig.gearVisible,     pos: dashConfig.gearPosition },
             { key: "laptimer", visible: dashConfig.lapTimerVisible, pos: dashConfig.lapTimerPosition },
+            { key: "fuel",     visible: dashConfig.fuelVisible,     pos: dashConfig.fuelPosition },
         ]
         const out = [[], [], []]
         for (const d of defs)
@@ -122,6 +123,7 @@ Item {
             case "oiltemp":  return oilTempComp
             case "gear":     return gearComp
             case "laptimer": return lapTimerComp
+            case "fuel":     return fuelComp
         }
         return null
     }
@@ -177,6 +179,26 @@ Item {
             dangerThreshold: dashConfig.oilDangerTemp
             lowWarningEnabled: dataModel.oilTempSeen
             lowWarningThreshold: dashboardRoot.oilColdWarningTemp
+            pulseEnabled: dashboardRoot.onScreen
+        }
+    }
+
+    Component {
+        id: fuelComp
+        Gauge {
+            anchors.fill: parent
+            compact: true
+            label: "FUEL"
+            unit: "L"
+            value: analogModel.fuelLiters
+            maxValue: dashConfig.fuelTankCapacityLiters
+            decimalPlaces: 1
+            valid: analogModel.fuelValid
+            invalidText: analogModel.fuelFault
+            // The model owns the threshold (with 1 L hysteresis against
+            // slosh), so the gauge just follows its verdict.
+            lowWarningEnabled: analogModel.fuelLow
+            lowWarningThreshold: Number.MAX_VALUE
             pulseEnabled: dashboardRoot.onScreen
         }
     }

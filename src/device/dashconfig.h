@@ -14,7 +14,7 @@
 // not one per tap.
 //
 // Entities are addressed by a fixed lowercase key ("rpm", "speed", "coolant",
-// "oiltemp", "gear", "laptimer") wherever the API is generic (position swap,
+// "oiltemp", "gear", "laptimer", "fuel") wherever the API is generic (position swap,
 // occupancy lookup) — QML uses these same keys when driving the position
 // picker modal.
 class DashConfig : public QObject {
@@ -50,12 +50,31 @@ class DashConfig : public QObject {
     Q_PROPERTY(QString oilTempPosition READ oilTempPosition NOTIFY oilTempPositionChanged)
     Q_PROPERTY(bool    lapTimerVisible READ lapTimerVisible WRITE setLapTimerVisible NOTIFY lapTimerVisibleChanged)
     Q_PROPERTY(QString lapTimerPosition READ lapTimerPosition NOTIFY lapTimerPositionChanged)
+    Q_PROPERTY(bool    fuelVisible     READ fuelVisible     WRITE setFuelVisible     NOTIFY fuelVisibleChanged)
+    Q_PROPERTY(QString fuelPosition    READ fuelPosition    NOTIFY fuelPositionChanged)
 
     // --- Warning/danger thresholds -----------------------------------------
     Q_PROPERTY(double coolantWarningTemp READ coolantWarningTemp WRITE setCoolantWarningTemp NOTIFY coolantWarningTempChanged)
     Q_PROPERTY(double coolantDangerTemp  READ coolantDangerTemp  WRITE setCoolantDangerTemp  NOTIFY coolantDangerTempChanged)
     Q_PROPERTY(double oilWarningTemp     READ oilWarningTemp     WRITE setOilWarningTemp     NOTIFY oilWarningTempChanged)
     Q_PROPERTY(double oilDangerTemp      READ oilDangerTemp      WRITE setOilDangerTemp      NOTIFY oilDangerTempChanged)
+
+    // --- Fuel level (Arduino analog bridge) -------------------------------
+    // Runtime-editable from the Fuel card. Low warning is kept strictly below
+    // the tank capacity; shrinking the capacity drags the warning down too.
+    Q_PROPERTY(double fuelLowWarningLiters   READ fuelLowWarningLiters   WRITE setFuelLowWarningLiters   NOTIFY fuelLowWarningLitersChanged)
+    Q_PROPERTY(double fuelTankCapacityLiters READ fuelTankCapacityLiters WRITE setFuelTankCapacityLiters NOTIFY fuelTankCapacityLitersChanged)
+    // True: the factory cluster is still plugged in and supplies the sender
+    // pull-up, so the channel is read as absolute volts (no resistor fitted on
+    // the bridge). False: cluster removed, the bridge's own pull-up is fitted
+    // and the channel is read as sender ohms.
+    Q_PROPERTY(bool   fuelClusterConnected   READ fuelClusterConnected   WRITE setFuelClusterConnected   NOTIFY fuelClusterConnectedChanged)
+    // File-only ([Fuel] group) — wiring/calibration facts, not driver settings.
+    Q_PROPERTY(int     fuelChannel      READ fuelChannel      CONSTANT)
+    Q_PROPERTY(double  fuelPullupOhms   READ fuelPullupOhms   CONSTANT)
+    Q_PROPERTY(double  fuelDampingSec   READ fuelDampingSec   CONSTANT)
+    Q_PROPERTY(QString fuelTablePullup  READ fuelTablePullup  CONSTANT)
+    Q_PROPERTY(QString fuelTableCluster READ fuelTableCluster CONSTANT)
 
     // Monotonic counter bumped on any position/visibility change. QML can't
     // track dependencies through the entityAtPosition() invokable, so views
@@ -99,6 +118,21 @@ public:
     bool    lapTimerVisible()  const { return m_lapTimerVisible; }
     void    setLapTimerVisible(bool v);
     QString lapTimerPosition() const { return m_lapTimerPosition; }
+    bool    fuelVisible()      const { return m_fuelVisible; }
+    void    setFuelVisible(bool v);
+    QString fuelPosition()     const { return m_fuelPosition; }
+
+    double  fuelLowWarningLiters()   const { return m_fuelLowWarningLiters; }
+    void    setFuelLowWarningLiters(double v);
+    double  fuelTankCapacityLiters() const { return m_fuelTankCapacityLiters; }
+    void    setFuelTankCapacityLiters(double v);
+    bool    fuelClusterConnected()   const { return m_fuelClusterConnected; }
+    void    setFuelClusterConnected(bool v);
+    int     fuelChannel()      const { return m_fuelChannel; }
+    double  fuelPullupOhms()   const { return m_fuelPullupOhms; }
+    double  fuelDampingSec()   const { return m_fuelDampingSec; }
+    QString fuelTablePullup()  const { return m_fuelTablePullup; }
+    QString fuelTableCluster() const { return m_fuelTableCluster; }
 
     double  coolantWarningTemp() const { return m_coolantWarningTemp; }
     void    setCoolantWarningTemp(double v);
@@ -139,6 +173,12 @@ signals:
     void oilTempPositionChanged();
     void lapTimerVisibleChanged();
     void lapTimerPositionChanged();
+    void fuelVisibleChanged();
+    void fuelPositionChanged();
+
+    void fuelLowWarningLitersChanged();
+    void fuelTankCapacityLitersChanged();
+    void fuelClusterConnectedChanged();
 
     void coolantWarningTempChanged();
     void coolantDangerTempChanged();
@@ -197,6 +237,18 @@ private:
     QString m_oilTempPosition   = "top-right";
     bool    m_lapTimerVisible   = true;
     QString m_lapTimerPosition  = "bottom-left";
+    // Hidden by default: existing installs have no analog bridge fitted.
+    bool    m_fuelVisible       = false;
+    QString m_fuelPosition      = "bottom-right";
+
+    double  m_fuelLowWarningLiters   = 8.0;
+    double  m_fuelTankCapacityLiters = 62.0;
+    bool    m_fuelClusterConnected   = false;
+    int     m_fuelChannel      = 0;
+    double  m_fuelPullupOhms   = 330.0;
+    double  m_fuelDampingSec   = 10.0;
+    QString m_fuelTablePullup;
+    QString m_fuelTableCluster;
 
     double  m_coolantWarningTemp = 95.0;
     double  m_coolantDangerTemp  = 105.0;

@@ -18,6 +18,11 @@ Rectangle {
     property bool   lowWarningEnabled:   false
     property real   lowWarningThreshold: 0
     property bool   compact:          false
+    // False while the source signal is missing or faulted: the reading is
+    // replaced by "--" and invalidText (e.g. "NO SIGNAL") takes the unit's
+    // place, so a dead sensor can never pass for a real 0.
+    property bool   valid:            true
+    property string invalidText:      ""
 
     readonly property bool   isLowWarning: lowWarningEnabled && value < lowWarningThreshold
     readonly property bool   isWarning:    (value >= warningThreshold && value < dangerThreshold)
@@ -55,7 +60,7 @@ Rectangle {
         danger: root.isDanger
     }
 
-    readonly property string formattedValue: value.toFixed(decimalPlaces)
+    readonly property string formattedValue: valid ? value.toFixed(decimalPlaces) : "--"
 
     // Alert colours come from the shared AlertPulse palette — border and fill
     // bar use the same bright shades.
@@ -95,8 +100,9 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: compact ? 6 : 12
         anchors.horizontalCenter: parent.horizontalCenter
-        text: root.unit
-        color: root.isWarning || root.isDanger ? "#cccccc" : "#555555"
+        text: root.valid || root.invalidText === "" ? root.unit : root.invalidText
+        color: !root.valid ? "#aa6600"
+             : root.isWarning || root.isDanger ? "#cccccc" : "#555555"
         font.pixelSize: compact ? 11 : 15
         font.letterSpacing: 1
     }

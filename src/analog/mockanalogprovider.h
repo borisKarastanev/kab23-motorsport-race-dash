@@ -1,0 +1,38 @@
+#pragma once
+
+#include "src/analog/ianalogprovider.h"
+#include <QTimer>
+
+class DashConfig;
+
+// Simulated Arduino bridge, 20 Hz. Encodes a fuel level into the fuel channel
+// exactly as the real wiring would present it (ohms through the pull-up, or
+// volts in factory-cluster mode) using the same AnalogScaling functions the
+// model decodes with, so the full decode path is exercised.
+//
+//   MOCK_FUEL_LITERS=<n>     hold a fixed level (otherwise: drain full → empty
+//                            over ~5 min, then refill)
+//   MOCK_FUEL_FAULT=open     sender open circuit
+//   MOCK_FUEL_FAULT=short    sender shorted to ground
+//
+// Slosh is simulated as a ±3 % oscillation plus jitter, which the model's
+// damping should flatten.
+class MockAnalogProvider : public IAnalogProvider {
+    Q_OBJECT
+public:
+    explicit MockAnalogProvider(const DashConfig *config, QObject *parent = nullptr);
+
+    void start() override;
+    void stop() override;
+
+private slots:
+    void onTick();
+
+private:
+    const DashConfig *m_config;
+    QTimer   m_timer;
+    quint16  m_seq = 0;
+    quint64  m_tick = 0;
+    double   m_fixedLiters = -1.0;
+    QString  m_fault;
+};

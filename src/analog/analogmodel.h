@@ -1,0 +1,121 @@
+#pragma once
+
+#include "src/analog/analogscaling.h"
+#include <QElapsedTimer>
+#include <QObject>
+#include <QTimer>
+#include <array>
+
+class DashConfig;
+
+// Decodes Arduino analog bridge samples into engineering values.
+//
+// Two layers:
+//   * Generic: six channels, each with its latest volts (and ohms, for a
+//     channel with a known pull-up) and a freshness flag. Exposed through
+//     invokables so future user-defined analog cards (oil/water pressure, …)
+//     can bind to any channel without new C++ properties.
+//   * Fuel: the first sensor profile — the channel named by
+//     dashConfig.fuelChannel, scaled through the E36 calibration table to a
+//     fraction, damped against slosh, and reported in liters.
+//
+// Lives on the main thread; providers connect with Qt::QueuedConnection. Like
+// CanDataModel, notify signals are coalesced onto a 10 Hz timer.
+//
+// Time is injected (ingest()/tick() take a monotonic ms timestamp) so the
+// damping and staleness logic is deterministic under test; the slots used in
+// production feed them from an internal QElapsedTimer.
+class AnalogModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+
+    Q_PROPERTY(double  fuelLiters  READ fuelLiters  NOTIFY fuelChanged)
+    Q_PROPERTY(double  fuelPercent READ fuelPercent NOTIFY fuelChanged)
+    Q_PROPERTY(bool    fuelValid   READ fuelValid   NOTIFY fuelChanged)
+    // "" while valid, otherwise "NO SIGNAL" | "OPEN" | "SHORT".
+    Q_PROPERTY(QString fuelFault   READ fuelFault   NOTIFY fuelChanged)
+    Q_PROPERTY(bool    fuelLow     READ fuelLow     NOTIFY fuelLowChanged)
+    // Undamped live readings of the fuel channel for the Settings readout
+    // (on-car calibration). fuelOhms is -1 in factory-cluster mode.
+    Q_PROPERTY(double  fuelVolts   READ fuelVolts   NOTIFY fuelChanged)
+    Q_PROPERTY(double  fuelOhms    READ fuelOhms    NOTIFY fuelChanged)
+
+public:
+    explicit AnalogModel(const DashConfig *config, QObject *parent = nullptr);
+
+    bool    connected()   const { return m_connected; }
+    double  fuelLiters()  const { return m_fuelValid ? m_fuelFraction * capacity() : 0.0; }
+    double  fuelPercent() const { return m_fuelValid ? m_fuelFraction * 100.0 : 0.0; }
+    bool    fuelValid()   const { return m_fuelValid; }
+    QString fuelFault()   const { return m_fuelFault; }
+    bool    fuelLow()     const { return m_fuelLow; }
+    double  fuelVolts()   const;
+    double  fuelOhms()    const;
+
+    // Generic channel access (index 0..5 = A0..A5).
+    Q_INVOKABLE double channelVolts(int ch) const;
+    Q_INVOKABLE bool   channelValid(int ch) const;
+
+    // Test seams — production code reaches these via the slots below.
+    void ingest(const AnalogScaling::Sample &s, qint64 nowMs);
+    void tick(qint64 nowMs);
+    void flushNotifications() { emitNotifications(); }
+
+    static constexpr qint64 kStaleMs          = 1000; // no frame for this long → NO SIGNAL
+    static constexpr qint64 kFaultDebounceMs  = 500;  // fault must persist this long to latch
+    static constexpr double kLowHysteresisL   = 1.0;
+    static constexpr double kShortOhms        = 5.0;
+    static constexpr double kOpenFactor       = 1.5;  // > 1.5 × table max ohms → OPEN
+    static constexpr double kClusterOpenMarginV = 0.8; // > table max + this → OPEN
+    static constexpr double kClusterDeadV     = 0.05; // ~0 V → cluster unpowered / short
+
+public slots:
+    void onSample(const AnalogScaling::Sample &s);
+    void onConnectedChanged(bool c);
+
+signals:
+    void connectedChanged();
+    void fuelChanged();
+    void fuelLowChanged();
+    void channelsChanged();
+
+private:
+    struct Channel {
+        int    counts = 0;
+        double volts  = 0.0;
+        qint64 lastMs = -1;
+    };
+
+    double capacity() const;
+    void   reloadTables();
+    void   resetFuelFilter();
+    QString classifyFault(double raw) const; // "" | "OPEN" | "SHORT" | "NO SIGNAL"
+    void   setFuelValid(bool v, const QString &fault);
+    void   updateLow();
+    void   emitNotifications();
+
+    const DashConfig *m_config;
+    QElapsedTimer m_clock;
+    QTimer        m_notifyTimer;
+
+    std::array<Channel, AnalogScaling::kChannels> m_ch{};
+    int    m_lastVccMv = AnalogScaling::kDefaultVccMv;
+    bool   m_connected = false;
+    qint64 m_nowMs = 0;
+
+    AnalogScaling::Table m_pullupTable;
+    AnalogScaling::Table m_clusterTable;
+
+    // Fuel state
+    double  m_fuelFraction = 0.0;
+    bool    m_filterSeeded = false;
+    qint64  m_lastFilterMs = -1;
+    bool    m_fuelValid = false;
+    QString m_fuelFault = QStringLiteral("NO SIGNAL");
+    QString m_pendingFault;
+    qint64  m_pendingFaultSinceMs = -1;
+    bool    m_fuelLow = false;
+
+    enum Dirty : quint8 { kDirtyConn = 1, kDirtyFuel = 2, kDirtyLow = 4, kDirtyChannels = 8 };
+    quint8 m_dirty = 0;
+};

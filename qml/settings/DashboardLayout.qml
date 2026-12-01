@@ -121,6 +121,56 @@ Item {
                     onIncrementRequested: dashConfig.oilDangerTemp += 1
                 }
             }
+
+            // Fuel level from the Arduino analog bridge (E36 tank senders).
+            LayoutCard {
+                entityKey: "fuel"
+                title: "FUEL"
+                enabledValue: dashConfig.fuelVisible
+                position: dashConfig.fuelPosition
+                onEnabledToggled: (value) => dashConfig.fuelVisible = value
+                onModifyRequested: positionModal.open("fuel", "FUEL")
+
+                StepperRow {
+                    label: "LOW WARNING L"
+                    value: dashConfig.fuelLowWarningLiters.toFixed(0)
+                    onDecrementRequested: dashConfig.fuelLowWarningLiters -= 1
+                    onIncrementRequested: dashConfig.fuelLowWarningLiters += 1
+                }
+                StepperRow {
+                    label: "TANK L"
+                    value: dashConfig.fuelTankCapacityLiters.toFixed(0)
+                    onDecrementRequested: dashConfig.fuelTankCapacityLiters -= 1
+                    onIncrementRequested: dashConfig.fuelTankCapacityLiters += 1
+                }
+                ToggleRow {
+                    Layout.fillWidth: true
+                    label: "FACTORY CLUSTER CONNECTED"
+                    checked: dashConfig.fuelClusterConnected
+                    onToggled: dashConfig.fuelClusterConnected = !dashConfig.fuelClusterConnected
+                }
+                // Live, undamped sender reading — what you note down when
+                // calibrating on the car (see docs/analog-inputs.md).
+                Text {
+                    Layout.fillWidth: true
+                    text: {
+                        const ch = "A" + dashConfig.fuelChannel
+                        if (!analogModel.connected)
+                            return ch + "  ·  ANALOG BRIDGE NOT CONNECTED"
+                        const raw = dashConfig.fuelClusterConnected || analogModel.fuelOhms < 0
+                                ? ""
+                                : analogModel.fuelOhms.toFixed(0) + " Ω  ·  "
+                        const reading = analogModel.fuelValid
+                                ? analogModel.fuelLiters.toFixed(1) + " L"
+                                : analogModel.fuelFault
+                        return ch + "  ·  " + raw + analogModel.fuelVolts.toFixed(2) + " V  ·  " + reading
+                    }
+                    color: analogModel.connected && analogModel.fuelValid ? "#888888" : "#aa6600"
+                    font.pixelSize: 10
+                    font.family: "monospace"
+                    wrapMode: Text.WordWrap
+                }
+            }
         }
     }
 

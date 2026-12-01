@@ -29,7 +29,7 @@ Rectangle {
     color: "#cc000000"
 
     // Which entity is being repositioned ("rpm", "speed", "coolant",
-    // "oiltemp", "gear", "laptimer") and its display title for the header.
+    // "oiltemp", "gear", "laptimer", "fuel") and its display title for the header.
     property string entityKey: ""
     property string entityTitle: ""
 
@@ -40,7 +40,8 @@ Rectangle {
         coolant:  "COOLANT",
         oiltemp:  "OIL",
         gear:     "GEAR",
-        laptimer: "LAP"
+        laptimer: "LAP",
+        fuel:     "FUEL"
     })
 
     // Row-major, matching DashConfig's allPositions() ordering.

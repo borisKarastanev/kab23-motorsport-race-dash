@@ -1,5 +1,6 @@
 #include "src/device/dashconfig.h"
 #include "src/core/apppaths.h"
+#include "src/analog/analogscaling.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -26,7 +27,7 @@ const QStringList &allPositions()
 // "top" row, Coolant the middle, LapTimer the bottom).
 const QStringList &entityPriorityOrder()
 {
-    static const QStringList order = { "rpm", "speed", "coolant", "oiltemp", "gear", "laptimer" };
+    static const QStringList order = { "rpm", "speed", "coolant", "oiltemp", "gear", "laptimer", "fuel" };
     return order;
 }
 
@@ -92,6 +93,37 @@ constexpr int kSchemaVersion = 2;
 constexpr double kMinThresholdTemp = 0.0;
 constexpr double kMaxThresholdTemp = 300.0;
 
+// Fuel tank bounds: covers everything from small hatch tanks to long-range
+// race cells. The low warning always stays at least 1 L below capacity.
+constexpr double kMinTankLiters = 20.0;
+constexpr double kMaxTankLiters = 120.0;
+constexpr double kMinDampingSec = 0.0;
+constexpr double kMaxDampingSec = 60.0;
+constexpr double kMinPullupOhms = 47.0;
+constexpr double kMaxPullupOhms = 10000.0;
+
+// A comma-separated value without quotes reads back from an INI file as a
+// QStringList, so a hand-edited "20:0, 520:1" must be re-joined.
+QString readJoined(const QSettings &s, const QString &key, const QString &fallback)
+{
+    const QVariant v = s.value(key, fallback);
+    if (v.metaType().id() == QMetaType::QStringList)
+        return v.toStringList().join(", ");
+    return v.toString();
+}
+
+// Returns the table normalised (sorted, canonical number format), or the
+// default if it has fewer than two valid points.
+QString validTableOr(const QString &raw, const char *fallback, const char *key)
+{
+    AnalogScaling::Table t = AnalogScaling::parseTable(raw);
+    if (t.isEmpty()) {
+        qWarning() << "dashboard.conf: invalid fuel table" << key << raw << "— using default";
+        t = AnalogScaling::parseTable(QString::fromLatin1(fallback));
+    }
+    return AnalogScaling::formatTable(t);
+}
+
 QString configPath()
 {
     return AppPaths::dataFile("dashboard.conf");
@@ -154,6 +186,26 @@ void writeDefaultConfig(const QString &path)
         "LapTimer.Visible = true\n"
         "LapTimer.Position = bottom-left\n"
         "\n"
+        "Fuel.Visible = false\n"
+        "Fuel.Position = bottom-right\n"
+        "\n"
+        "\n"
+        "[Fuel]\n"
+        "\n"
+        "# Arduino analog bridge channel (0 = A0) the tank sender is wired to.\n"
+        "Channel = 0\n"
+        "# true = factory cluster still connected (no pull-up fitted; read volts).\n"
+        "ClusterConnected = false\n"
+        "# Pull-up resistor fitted between the bridge's 5V and the sender wire.\n"
+        "PullupOhms = 330\n"
+        "TankCapacityLiters = 62\n"
+        "LowWarningLiters = 8\n"
+        "# Exponential smoothing time constant against fuel slosh.\n"
+        "DampingSec = 10\n"
+        "# Calibration: sender ohms (pull-up mode) or volts (cluster mode) -> tank\n"
+        "# fraction 0..1. Replace with points measured on the car.\n"
+        "TablePullup = \"20:0, 520:1\"\n"
+        "TableCluster = \"0.20:0, 1.33:0.25, 2.20:0.5, 2.95:0.75, 3.53:1\"\n"
         "\n"
         "[RaceBox]\n"
         "\n"
@@ -214,6 +266,9 @@ void DashConfig::load()
     m_oilTempPosition = resolvePosition(s.value("OilTemp.Position", m_oilTempPosition).toString(), "top",    m_oilTempPosition, "OilTemp.Position", legacy);
     m_lapTimerVisible  = s.value("LapTimer.Visible",  m_lapTimerVisible).toBool();
     m_lapTimerPosition = resolvePosition(s.value("LapTimer.Position", m_lapTimerPosition).toString(), "bottom", m_lapTimerPosition, "LapTimer.Position", legacy);
+    // Fuel postdates the 9-cell grid, so its position is never a legacy column.
+    m_fuelVisible      = s.value("Fuel.Visible",      m_fuelVisible).toBool();
+    m_fuelPosition     = resolvePosition(s.value("Fuel.Position", m_fuelPosition).toString(), "bottom", m_fuelPosition, "Fuel.Position", false);
 
     m_coolantWarningTemp = qBound(kMinThresholdTemp, s.value("Coolant.WarningTemp", m_coolantWarningTemp).toDouble(), kMaxThresholdTemp);
     m_coolantDangerTemp  = qBound(kMinThresholdTemp, s.value("Coolant.DangerTemp",  m_coolantDangerTemp).toDouble(),  kMaxThresholdTemp);
@@ -229,6 +284,19 @@ void DashConfig::load()
         m_coolantWarningTemp = m_coolantDangerTemp - 1.0;
     if (m_oilWarningTemp >= m_oilDangerTemp)
         m_oilWarningTemp = m_oilDangerTemp - 1.0;
+
+    s.beginGroup("Fuel");
+    m_fuelChannel            = qBound(0, s.value("Channel", m_fuelChannel).toInt(), AnalogScaling::kChannels - 1);
+    m_fuelClusterConnected   = s.value("ClusterConnected", m_fuelClusterConnected).toBool();
+    m_fuelPullupOhms         = qBound(kMinPullupOhms, s.value("PullupOhms", m_fuelPullupOhms).toDouble(), kMaxPullupOhms);
+    m_fuelTankCapacityLiters = qBound(kMinTankLiters, s.value("TankCapacityLiters", m_fuelTankCapacityLiters).toDouble(), kMaxTankLiters);
+    m_fuelLowWarningLiters   = qBound(0.0, s.value("LowWarningLiters", m_fuelLowWarningLiters).toDouble(), m_fuelTankCapacityLiters - 1.0);
+    m_fuelDampingSec         = qBound(kMinDampingSec, s.value("DampingSec", m_fuelDampingSec).toDouble(), kMaxDampingSec);
+    m_fuelTablePullup  = validTableOr(readJoined(s, "TablePullup",  AnalogScaling::kDefaultE36PullupTable),
+                                      AnalogScaling::kDefaultE36PullupTable,  "TablePullup");
+    m_fuelTableCluster = validTableOr(readJoined(s, "TableCluster", AnalogScaling::kDefaultE36ClusterTable),
+                                      AnalogScaling::kDefaultE36ClusterTable, "TableCluster");
+    s.endGroup();
 
     s.beginGroup("RaceBox");
     m_raceBoxDeviceName  = s.value("DeviceName", m_raceBoxDeviceName).toString();
@@ -276,6 +344,19 @@ void DashConfig::persist()
     s.setValue("OilTemp.DangerTemp",  m_oilDangerTemp);
     s.setValue("LapTimer.Visible",   m_lapTimerVisible);
     s.setValue("LapTimer.Position",  m_lapTimerPosition);
+    s.setValue("Fuel.Visible",       m_fuelVisible);
+    s.setValue("Fuel.Position",      m_fuelPosition);
+    s.endGroup();
+
+    s.beginGroup("Fuel");
+    s.setValue("Channel",            m_fuelChannel);
+    s.setValue("ClusterConnected",   m_fuelClusterConnected);
+    s.setValue("PullupOhms",         m_fuelPullupOhms);
+    s.setValue("TankCapacityLiters", m_fuelTankCapacityLiters);
+    s.setValue("LowWarningLiters",   m_fuelLowWarningLiters);
+    s.setValue("DampingSec",         m_fuelDampingSec);
+    s.setValue("TablePullup",        m_fuelTablePullup);
+    s.setValue("TableCluster",       m_fuelTableCluster);
     s.endGroup();
 
     s.beginGroup("RaceBox");
@@ -377,6 +458,46 @@ void DashConfig::setLapTimerVisible(bool v)
     schedulePersist();
 }
 
+void DashConfig::setFuelVisible(bool v)
+{
+    if (v == m_fuelVisible) return;
+    m_fuelVisible = v;
+    if (v) assignFreeCellIfOccupied("fuel");
+    emit fuelVisibleChanged();
+    bumpLayoutRevision();
+    schedulePersist();
+}
+
+void DashConfig::setFuelLowWarningLiters(double v)
+{
+    const double clamped = qBound(0.0, v, m_fuelTankCapacityLiters - 1.0);
+    if (qFuzzyCompare(clamped + 1.0, m_fuelLowWarningLiters + 1.0)) return; // +1: qFuzzyCompare can't handle 0
+    m_fuelLowWarningLiters = clamped;
+    emit fuelLowWarningLitersChanged();
+    schedulePersist();
+}
+
+void DashConfig::setFuelTankCapacityLiters(double v)
+{
+    const double clamped = qBound(kMinTankLiters, v, kMaxTankLiters);
+    if (qFuzzyCompare(clamped, m_fuelTankCapacityLiters)) return;
+    m_fuelTankCapacityLiters = clamped;
+    emit fuelTankCapacityLitersChanged();
+    if (m_fuelLowWarningLiters > m_fuelTankCapacityLiters - 1.0) {
+        m_fuelLowWarningLiters = m_fuelTankCapacityLiters - 1.0;
+        emit fuelLowWarningLitersChanged();
+    }
+    schedulePersist();
+}
+
+void DashConfig::setFuelClusterConnected(bool v)
+{
+    if (v == m_fuelClusterConnected) return;
+    m_fuelClusterConnected = v;
+    emit fuelClusterConnectedChanged();
+    schedulePersist();
+}
+
 void DashConfig::setCoolantWarningTemp(double v)
 {
     const double clamped = qBound(kMinThresholdTemp, v, m_coolantDangerTemp - 1.0);
@@ -421,6 +542,7 @@ bool DashConfig::isVisible(const QString &entity) const
     if (entity == "oiltemp")  return m_oilTempVisible;
     if (entity == "gear")     return m_gearVisible;
     if (entity == "laptimer") return m_lapTimerVisible;
+    if (entity == "fuel")     return m_fuelVisible;
     return false;
 }
 
@@ -432,6 +554,7 @@ QString DashConfig::positionFor(const QString &entity) const
     if (entity == "oiltemp")  return m_oilTempPosition;
     if (entity == "gear")     return m_gearPosition;
     if (entity == "laptimer") return m_lapTimerPosition;
+    if (entity == "fuel")     return m_fuelPosition;
     return QString();
 }
 
@@ -443,6 +566,7 @@ void DashConfig::setPositionRaw(const QString &entity, const QString &pos)
     else if (entity == "oiltemp")  { m_oilTempPosition = pos;  emit oilTempPositionChanged(); }
     else if (entity == "gear")     { m_gearPosition = pos;     emit gearPositionChanged(); }
     else if (entity == "laptimer") { m_lapTimerPosition = pos; emit lapTimerPositionChanged(); }
+    else if (entity == "fuel")     { m_fuelPosition = pos;     emit fuelPositionChanged(); }
     else return;
     bumpLayoutRevision();
 }
@@ -478,7 +602,7 @@ void DashConfig::assignFreeCellIfOccupied(const QString &entity)
         }
     }
     // Unreachable with <= 9 visible entities sharing 9 cells (we only ever
-    // have 6), but leave the entity where it is rather than crash if it did.
+    // have 7), but leave the entity where it is rather than crash if it did.
 }
 
 void DashConfig::resolveLoadedCollisions()

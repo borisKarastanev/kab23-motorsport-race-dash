@@ -53,6 +53,12 @@ private slots:
 
     void persistenceRoundTrips();
     void debouncedPersistFiresViaTimer();
+
+    void fuelDefaultsHiddenWithE36Calibration();
+    void fuelPositionSwapsAndAvoidsCollision();
+    void fuelCapacityKeepsWarningBelowIt();
+    void fuelSettingsRoundTrip();
+    void fuelHandEditedTableIsParsedOrRejected();
 };
 
 void TestDashConfig::init()
@@ -289,6 +295,88 @@ void TestDashConfig::debouncedPersistFiresViaTimer()
     QSettings s(configPath(), QSettings::IniFormat);
     s.beginGroup("LedStrip");
     QCOMPARE(s.value("LimiterRpm").toInt(), 6900);
+}
+
+void TestDashConfig::fuelDefaultsHiddenWithE36Calibration()
+{
+    DashConfig cfg;
+    // Existing installs have no analog bridge: the gauge must stay off.
+    QCOMPARE(cfg.fuelVisible(), false);
+    QCOMPARE(cfg.fuelPosition(), QStringLiteral("bottom-right"));
+    QCOMPARE(cfg.fuelTankCapacityLiters(), 62.0);
+    QCOMPARE(cfg.fuelLowWarningLiters(), 8.0);
+    QCOMPARE(cfg.fuelClusterConnected(), false);
+    QCOMPARE(cfg.fuelChannel(), 0);
+    QCOMPARE(cfg.fuelPullupOhms(), 330.0);
+    QCOMPARE(cfg.fuelTablePullup(), QStringLiteral("20:0, 520:1"));
+    QCOMPARE(cfg.fuelTableCluster(), QStringLiteral("0.2:0, 1.33:0.25, 2.2:0.5, 2.95:0.75, 3.53:1"));
+    QCOMPARE(cfg.entityAtPosition("bottom-right"), QString()); // hidden ⇒ not occupying
+}
+
+void TestDashConfig::fuelPositionSwapsAndAvoidsCollision()
+{
+    DashConfig cfg;
+    cfg.setEntityPosition("oiltemp", "bottom-right");
+    cfg.setFuelVisible(true);   // its default cell is now taken → moved to a free one
+    QVERIFY(cfg.fuelPosition() != QStringLiteral("bottom-right"));
+    QCOMPARE(cfg.entityAtPosition(cfg.fuelPosition()), QStringLiteral("fuel"));
+
+    cfg.setEntityPosition("fuel", "top-left"); // RPM's cell → swap
+    QCOMPARE(cfg.fuelPosition(), QStringLiteral("top-left"));
+    QVERIFY(cfg.rpmPosition() != QStringLiteral("top-left"));
+    QCOMPARE(cfg.entityAtPosition("top-left"), QStringLiteral("fuel"));
+}
+
+void TestDashConfig::fuelCapacityKeepsWarningBelowIt()
+{
+    DashConfig cfg;
+    cfg.setFuelLowWarningLiters(100);
+    QCOMPARE(cfg.fuelLowWarningLiters(), 61.0);   // capacity − 1
+    cfg.setFuelLowWarningLiters(-5);
+    QCOMPARE(cfg.fuelLowWarningLiters(), 0.0);
+
+    cfg.setFuelLowWarningLiters(30);
+    cfg.setFuelTankCapacityLiters(25);            // shrinking drags the warning down
+    QCOMPARE(cfg.fuelTankCapacityLiters(), 25.0);
+    QCOMPARE(cfg.fuelLowWarningLiters(), 24.0);
+
+    cfg.setFuelTankCapacityLiters(5);
+    QCOMPARE(cfg.fuelTankCapacityLiters(), 20.0); // clamped to the sane band
+    cfg.setFuelTankCapacityLiters(500);
+    QCOMPARE(cfg.fuelTankCapacityLiters(), 120.0);
+}
+
+void TestDashConfig::fuelSettingsRoundTrip()
+{
+    {
+        DashConfig cfg;
+        cfg.setFuelVisible(true);
+        cfg.setEntityPosition("fuel", "center");
+        cfg.setFuelTankCapacityLiters(65);
+        cfg.setFuelLowWarningLiters(10);
+        cfg.setFuelClusterConnected(true);
+    }
+    DashConfig reloaded;
+    QCOMPARE(reloaded.fuelVisible(), true);
+    QCOMPARE(reloaded.fuelPosition(), QStringLiteral("center"));
+    QCOMPARE(reloaded.fuelTankCapacityLiters(), 65.0);
+    QCOMPARE(reloaded.fuelLowWarningLiters(), 10.0);
+    QCOMPARE(reloaded.fuelClusterConnected(), true);
+    QCOMPARE(reloaded.fuelTablePullup(), QStringLiteral("20:0, 520:1"));
+}
+
+void TestDashConfig::fuelHandEditedTableIsParsedOrRejected()
+{
+    // Written unquoted, the way someone editing the file by hand would — an
+    // INI value with commas reads back as a string list.
+    QFile f(configPath());
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write("[Fuel]\nTablePullup = 22:0, 140:0.25, 260:0.5, 380:0.75, 505:1\nTableCluster = nonsense\n");
+    f.close();
+
+    DashConfig cfg;
+    QCOMPARE(cfg.fuelTablePullup(), QStringLiteral("22:0, 140:0.25, 260:0.5, 380:0.75, 505:1"));
+    QCOMPARE(cfg.fuelTableCluster(), QStringLiteral("0.2:0, 1.33:0.25, 2.2:0.5, 2.95:0.75, 3.53:1")); // invalid → default
 }
 
 QTEST_GUILESS_MAIN(TestDashConfig)

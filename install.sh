@@ -88,6 +88,7 @@ sudo apt install -y \
     qt6-base-dev \
     qt6-declarative-dev \
     qt6-serialbus-dev \
+    qt6-serialport-dev \
     qt6-connectivity-dev \
     libmosquitto-dev \
     libqt6sql6-sqlite \
@@ -282,6 +283,25 @@ sudo udevadm control --reload
 # Forcing an add re-runs the rule now, on the already-present device.
 sudo udevadm trigger --action=add --subsystem-match=backlight
 
+step "Naming USB serial adapters"
+# Two USB serial devices can be fitted: the USB2CANFD CAN adapter (SLCAN) and
+# the Arduino Uno analog bridge (fuel level etc.). A genuine Uno enumerates as
+# ttyACM* exactly like the CAN adapter, so "/dev/ttyACM0" could be either, and
+# slcand grabbing the Uno means no CAN at all. Give each a stable name instead:
+#   /dev/race-dash-analog — Uno-class boards: Arduino 2341/2a03, CH340 1a86
+#   /dev/race-dash-can    — any other ttyACM device (the CAN adapter)
+# Matched on ENV{ID_VENDOR_ID} (set by 60-serial.rules' usb_id import) because
+# a negative match on ATTRS{} is true for any parent lacking the attribute.
+sudo mkdir -p /etc/udev/rules.d
+sudo tee /etc/udev/rules.d/99-race-dash-serial.rules > /dev/null << 'RULES'
+SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="2341|2a03|1a86", SYMLINK+="race-dash-analog"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}!="2341|2a03|1a86", SYMLINK+="race-dash-can"
+RULES
+sudo udevadm control --reload
+# Re-run the rules on adapters already plugged in (USB ttys only — no need to
+# replay every console tty).
+sudo udevadm trigger --action=add --subsystem-match=tty --property-match=ID_BUS=usb
+
 step "Enabling Bluetooth adapter"
 rfkill unblock bluetooth || true
 # Drop-in for bluetooth.service: unblock rfkill just before bluetoothd starts.
@@ -314,11 +334,14 @@ JOURNALD
 sudo systemctl restart systemd-journald
 
 step "Installing systemd CAN service"
+# Disable first so an upgrade drops the old dev-ttyACM0.device.wants/ link
+# from before the unit was bound to /dev/race-dash-can.
+sudo systemctl disable "$CAN_SERVICE" 2>/dev/null || true
 sudo cp "$REPO_DIR/systemd/$CAN_SERVICE" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable "$CAN_SERVICE"
-# Note: 'non-existent unit dev-ttyACM0.device' warning above is expected —
-# that unit is created by udev only when the USB2CAN adapter is plugged in.
+# Note: a 'non-existent unit dev-race\x2ddash\x2dcan.device' warning above is
+# expected — udev creates that unit only when the USB2CAN adapter is plugged in.
 
 step "Configuring clean console boot (kiosk display)"
 # The dashboard drives the DSI panel directly through Qt eglfs (bare KMS), so it

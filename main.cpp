@@ -11,6 +11,9 @@
 #include "src/can/mockcanprovider.h"
 #include "src/device/sdnotify.h"
 #include "src/can/candatamodel.h"
+#include "src/analog/analogmodel.h"
+#include "src/analog/mockanalogprovider.h"
+#include "src/analog/arduinoanalogprovider.h"
 #include "src/device/dashconfig.h"
 #include "src/race/raceboxmodel.h"
 #include "src/race/mockraceboxprovider.h"
@@ -41,6 +44,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName("bmw-e46-dash");
     qRegisterMetaType<QCanBusFrame>("QCanBusFrame");
     qRegisterMetaType<RaceBoxData>("RaceBoxData");
+    qRegisterMetaType<AnalogScaling::Sample>("AnalogScaling::Sample");
 
     // Installs the message handler before anything else logs, so startup
     // messages are captured by the Device Log settings page.
@@ -73,6 +77,7 @@ int main(int argc, char *argv[])
 
     DashConfig       dashConfig;
     CanDataModel     dataModel;
+    AnalogModel      analogModel(&dashConfig);
     RaceBoxModel     raceBoxModel;
     TrackModel       trackModel(&raceBoxModel, useMock);
     SessionModel     sessionModel(&dataModel, &raceBoxModel, &trackModel);
@@ -104,6 +109,24 @@ int main(int argc, char *argv[])
 
     QObject::connect(canProvider.get(), &ICanProvider::frameReady,
                      &dataModel, &CanDataModel::onFrame,
+                     Qt::QueuedConnection);
+
+    // Analog bridge (Arduino Uno on USB serial: fuel level, future sensors).
+    // DASH_ANALOG_PORT forces the real serial provider even under --mock, so
+    // the real parser can be driven from tools/analog-sim.py over a pty while
+    // CAN and the RaceBox stay simulated.
+    std::unique_ptr<IAnalogProvider> analogProvider;
+    const QString analogPortOverride = qEnvironmentVariable("DASH_ANALOG_PORT");
+    if (useMock && analogPortOverride.isEmpty())
+        analogProvider = std::make_unique<MockAnalogProvider>(&dashConfig);
+    else
+        analogProvider = std::make_unique<ArduinoAnalogProvider>(analogPortOverride);
+
+    QObject::connect(analogProvider.get(), &IAnalogProvider::sampleReady,
+                     &analogModel, &AnalogModel::onSample,
+                     Qt::QueuedConnection);
+    QObject::connect(analogProvider.get(), &IAnalogProvider::connectedChanged,
+                     &analogModel, &AnalogModel::onConnectedChanged,
                      Qt::QueuedConnection);
 
     // RaceBox provider
@@ -172,6 +195,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("dashConfig",       &dashConfig);
     engine.rootContext()->setContextProperty("dataModel",       &dataModel);
+    engine.rootContext()->setContextProperty("analogModel",     &analogModel);
     engine.rootContext()->setContextProperty("raceBoxModel",    &raceBoxModel);
     engine.rootContext()->setContextProperty("sessionModel",    &sessionModel);
     engine.rootContext()->setContextProperty("trackModel",      &trackModel);
@@ -242,5 +266,6 @@ int main(int argc, char *argv[])
 
     canProvider->start();
     raceBoxProvider->start();
+    analogProvider->start();
     return app.exec();
 }
