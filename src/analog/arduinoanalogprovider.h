@@ -45,12 +45,17 @@ private:
     static constexpr int kReopenMs      = 2000;
     static constexpr int kSilenceMs     = 1500; // no good frame for this long → disconnected
     static constexpr int kMaxBufferSize = 4096;
+    static constexpr int kNoDataWarnMs  = 4000; // open but no good frame this long → say why
+    static constexpr int kMaxLoggedBadLines = 5; // per open, so a wrong device can't flood the log
 
     QString       m_portOverride;
     QSerialPort   m_port;
     QTimer        m_reopenTimer;
     QTimer        m_watchdog;
     QElapsedTimer m_lastGood;
+    QElapsedTimer m_openedAt;
+    qint64        m_bytesSinceOpen = 0;
+    bool          m_warnedNoData = false;
     QByteArray    m_buffer;
     bool          m_connected = false;
     bool          m_running   = false;

@@ -94,7 +94,10 @@ void ArduinoAnalogProvider::tryOpen()
     m_loggedMissing = false;
     m_buffer.clear();
     m_badLines = 0;
+    m_bytesSinceOpen = 0;
+    m_warnedNoData = false;
     m_lastGood.invalidate();
+    m_openedAt.start();
     qCInfo(lcAnalog) << "Opened analog bridge on" << name;
 }
 
@@ -110,7 +113,9 @@ void ArduinoAnalogProvider::closePort(const char *reason)
 
 void ArduinoAnalogProvider::onReadyRead()
 {
-    m_buffer += m_port.readAll();
+    const QByteArray chunk = m_port.readAll();
+    m_bytesSinceOpen += chunk.size();
+    m_buffer += chunk;
     int nl;
     while ((nl = m_buffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_buffer.left(nl);
@@ -122,11 +127,13 @@ void ArduinoAnalogProvider::onReadyRead()
         }
         const auto sample = AnalogScaling::parseLine(line);
         if (!sample) {
-            // Expected for a line or two right after open (the Uno resets and
-            // the bootloader may emit noise); log only a few so a wrong device
-            // on the port can't flood the device log.
-            if (++m_badLines <= 5 && !line.trimmed().isEmpty())
-                qCDebug(lcAnalog) << "Dropped malformed line" << line.left(64);
+            // A line or two right after open is normal (the Uno resets and the
+            // bootloader may emit noise). Warn about the first few — at warning
+            // level, so a protocol mismatch shows up in the normal device log —
+            // then go quiet so a wrong device can't flood it.
+            if (!line.trimmed().isEmpty() && ++m_badLines <= kMaxLoggedBadLines)
+                qCWarning(lcAnalog) << "Dropped malformed line" << line.left(64).toHex(' ')
+                                    << line.left(64);
             continue;
         }
         m_lastGood.start();
@@ -159,6 +166,21 @@ void ArduinoAnalogProvider::onWatchdog()
         qCWarning(lcAnalog) << "Analog bridge silent for" << m_lastGood.elapsed() << "ms";
         setConnected(false);
     }
+    // Port open but never connected: say which of the two failure modes it is,
+    // once per open. "No bytes" points at the device (wrong port, firmware not
+    // running); "bytes but no valid frame" points at the protocol (baud,
+    // firmware version).
+    if (!m_connected && !m_warnedNoData && m_port.isOpen() && m_openedAt.isValid()
+        && m_openedAt.elapsed() > kNoDataWarnMs) {
+        m_warnedNoData = true;
+        if (m_bytesSinceOpen == 0)
+            qCWarning(lcAnalog) << "No data from" << m_port.portName() << "after"
+                                << kNoDataWarnMs << "ms — is the analog bridge firmware running on this port?";
+        else
+            qCWarning(lcAnalog) << "Received" << m_bytesSinceOpen << "bytes from" << m_port.portName()
+                                << "but no valid frame — wrong baud rate or firmware version?";
+    }
+
     // A port that vanished without an error (some USB stacks) — retry.
     if (m_running && !m_port.isOpen() && !m_reopenTimer.isActive())
         m_reopenTimer.start();
