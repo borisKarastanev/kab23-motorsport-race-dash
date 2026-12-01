@@ -50,6 +50,8 @@ private:
     void    closePort(const char *reason);
     void    scheduleRetry();
     void    setConnected(bool c);
+    void    resetEpisode();                 // fast retries + fresh warnings again
+    void    logLifecycle(const QString &msg) const; // info, debug once m_loggedStuck
 
     static constexpr int kReopenMs      = 2000;
     static constexpr int kSlowReopenMs  = 10000;

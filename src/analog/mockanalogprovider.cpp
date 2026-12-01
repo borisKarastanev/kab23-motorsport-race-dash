@@ -15,6 +15,8 @@ constexpr int    kMockVccMv     = 4920;  // a typical slightly-low USB rail
 MockAnalogProvider::MockAnalogProvider(const DashConfig *config, QObject *parent)
     : IAnalogProvider(parent)
     , m_config(config)
+    , m_pullupTable(AnalogScaling::parseTable(config->fuelTablePullup()))
+    , m_clusterTable(AnalogScaling::parseTable(config->fuelTableCluster()))
     , m_fault(qEnvironmentVariable("MOCK_FUEL_FAULT").trimmed().toLower())
 {
     bool ok = false;
@@ -62,21 +64,17 @@ void MockAnalogProvider::onTick()
     s.vccMv = kMockVccMv;
 
     int counts;
-    if (m_config->fuelClusterConnected()) {
-        const double volts = AnalogScaling::inverseInterpolate(
-            AnalogScaling::parseTable(m_config->fuelTableCluster()), fraction);
-        counts = AnalogScaling::voltsToCounts(volts, s.vccMv);
-        if (m_fault == "open")  counts = AnalogScaling::kMaxCount;  // cluster supply through a clamp
-        if (m_fault == "short") counts = 0;
+    if (m_fault == "open") {
+        counts = AnalogScaling::kMaxCount;   // pulled to the rail (through the clamp, in cluster mode)
+    } else if (m_fault == "short") {
+        counts = 0;                          // wire at ground
+    } else if (m_config->fuelClusterConnected()) {
+        counts = AnalogScaling::voltsToCounts(
+            AnalogScaling::inverseInterpolate(m_clusterTable, fraction), s.vccMv);
     } else {
-        const double ohms = AnalogScaling::inverseInterpolate(
-            AnalogScaling::parseTable(m_config->fuelTablePullup()), fraction);
-        counts = AnalogScaling::ohmsToCountsPullup(ohms, m_config->fuelPullupOhms());
-        if (m_fault == "open")  counts = AnalogScaling::kMaxCount;
-        if (m_fault == "short") counts = AnalogScaling::ohmsToCountsPullup(0.5, m_config->fuelPullupOhms());
+        counts = AnalogScaling::ohmsToCountsPullup(
+            AnalogScaling::inverseInterpolate(m_pullupTable, fraction), m_config->fuelPullupOhms());
     }
-
-    const int ch = qBound(0, m_config->fuelChannel(), AnalogScaling::kChannels - 1);
-    s.counts[ch] = counts;
+    s.counts[m_config->fuelChannel()] = counts;
     emit sampleReady(s);
 }

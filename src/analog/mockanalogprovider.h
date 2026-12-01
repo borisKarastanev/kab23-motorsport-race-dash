@@ -33,6 +33,9 @@ private slots:
 
 private:
     const DashConfig *m_config;
+    // Both CONSTANT in DashConfig — parsed once, not on every 20 Hz tick.
+    const AnalogScaling::Table m_pullupTable;
+    const AnalogScaling::Table m_clusterTable;
     QTimer   m_timer;
     quint16  m_seq = 0;
     quint64  m_tick = 0;

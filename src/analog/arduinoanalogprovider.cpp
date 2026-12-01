@@ -71,9 +71,7 @@ void ArduinoAnalogProvider::setEnabled(bool enabled)
         closePort("analog inputs disabled");
         return;
     }
-    // Fresh start: fast retries and one round of log messages again.
-    m_misses = 0;
-    m_loggedMissing = m_loggedOpenFailure = m_loggedStuck = false;
+    resetEpisode();
     if (m_running) {
         m_watchdog.start();
         tryOpen();
@@ -137,21 +135,13 @@ void ArduinoAnalogProvider::tryOpen()
     m_bytesSinceOpen = 0;
     m_lastGood.invalidate();
     m_openedAt.start();
-    // After a "stuck" warning the close/reopen cycle repeats quietly (debug),
-    // so a dead bridge costs one line in the device log, not one per retry.
-    if (m_loggedStuck)
-        qCDebug(lcAnalog) << "Reopened" << name;
-    else
-        qCInfo(lcAnalog) << "Opened analog bridge on" << name;
+    logLifecycle(QStringLiteral("Opened analog bridge on ") + name);
 }
 
 void ArduinoAnalogProvider::closePort(const char *reason)
 {
     if (m_port.isOpen()) {
-        if (m_loggedStuck)
-            qCDebug(lcAnalog) << "Closing analog bridge:" << reason;
-        else
-            qCInfo(lcAnalog) << "Closing analog bridge:" << reason;
+        logLifecycle(QStringLiteral("Closing analog bridge: ") + QLatin1String(reason));
         m_port.close();
     }
     m_buffer.clear();
@@ -255,12 +245,24 @@ void ArduinoAnalogProvider::setConnected(bool c)
     if (c == m_connected)
         return;
     m_connected = c;
-    if (c) {
-        // A healthy bridge ends the failure episode: fast retries and fresh
-        // warnings next time something goes wrong.
-        m_misses = 0;
-        m_loggedMissing = m_loggedOpenFailure = m_loggedStuck = false;
-    }
+    if (c)
+        resetEpisode(); // a healthy bridge ends the failure episode
     qCInfo(lcAnalog) << (c ? "Analog bridge connected" : "Analog bridge disconnected");
     emit connectedChanged(c);
+}
+
+void ArduinoAnalogProvider::resetEpisode()
+{
+    m_misses = 0;
+    m_loggedMissing = m_loggedOpenFailure = m_loggedStuck = false;
+}
+
+void ArduinoAnalogProvider::logLifecycle(const QString &msg) const
+{
+    // After a "stuck" warning the close/reopen cycle repeats quietly, so a
+    // dead bridge costs one line in the device log, not two per retry.
+    if (m_loggedStuck)
+        qCDebug(lcAnalog).noquote() << msg;
+    else
+        qCInfo(lcAnalog).noquote() << msg;
 }

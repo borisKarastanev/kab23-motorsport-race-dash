@@ -197,15 +197,15 @@ void writeDefaultConfig(const QString &path)
         "# true = factory cluster still connected (no pull-up fitted; read volts).\n"
         "ClusterConnected = false\n"
         "# Pull-up resistor fitted between the bridge's 5V and the sender wire.\n"
-        "PullupOhms = 330\n"
+        "PullupOhms = " << AnalogScaling::kDefaultPullupOhms << "\n"
         "TankCapacityLiters = 62\n"
         "LowWarningLiters = 8\n"
         "# Exponential smoothing time constant against fuel slosh.\n"
         "DampingSec = 10\n"
         "# Calibration: sender ohms (pull-up mode) or volts (cluster mode) -> tank\n"
         "# fraction 0..1. Replace with points measured on the car.\n"
-        "TablePullup = \"20:0, 520:1\"\n"
-        "TableCluster = \"0.20:0, 1.33:0.25, 2.20:0.5, 2.95:0.75, 3.53:1\"\n"
+        "TablePullup = \"" << AnalogScaling::kDefaultE36PullupTable << "\"\n"
+        "TableCluster = \"" << AnalogScaling::kDefaultE36ClusterTable << "\"\n"
         "\n"
         "[RaceBox]\n"
         "\n"
@@ -464,6 +464,7 @@ void DashConfig::setFuelVisible(bool v)
     m_fuelVisible = v;
     if (v) assignFreeCellIfOccupied("fuel");
     emit fuelVisibleChanged();
+    emit analogInputsInUseChanged();
     bumpLayoutRevision();
     schedulePersist();
 }

@@ -115,11 +115,10 @@ journalctl -u bmw-e46-dash | grep dash.analog
 
 **The dash only looks for the bridge while the FUEL gauge is enabled.** With
 it off, the dash never scans for or opens a serial port, so a car without an
-Uno is unaffected. The card's readout then says `ENABLE TO READ THE ANALOG
-BRIDGE`.
+Uno is unaffected. The card's **SENDER A0** row then says `ENABLE TO READ`.
 
 With FUEL enabled and the Uno unplugged, the dash retries every 2 s, then
-every 10 s after five misses. The readout shows `ANALOG BRIDGE NOT CONNECTED`
+every 10 s after five misses. The SENDER row shows `BRIDGE NOT CONNECTED`
 and the gauge shows `--` / `NO SIGNAL`. If a port opens but no valid line
 arrives within 4 s, the log says why once (no bytes at all, or bytes that
 don't parse), and the dash closes and retries the port. Retry details are
@@ -132,8 +131,8 @@ The default tables assume the sender resistance changes linearly with level.
 A saddle tank rarely does, so measure your car:
 
 1. Enable **FUEL** and leave the Settings → Dashboard Layout → FUEL card open.
-   The bottom line is the live, undamped reading, e.g.
-   `A0 · 142 Ω · 1.48 V · 15.2 L`.
+   Its **SENDER A0** row is the live, undamped reading, e.g.
+   `142 Ω · 1.48 V · 15.2 L`.
 2. Run the tank down to the reserve light, or drain it. Note the Ω (pull-up
    mode) or V (cluster mode) with the car level and still.
 3. Add fuel in known steps (5 or 10 L from a can) and note the reading after

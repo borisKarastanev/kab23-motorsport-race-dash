@@ -151,28 +151,23 @@ Item {
                 }
                 // Live, undamped sender reading — what you note down when
                 // calibrating on the car (see docs/analog-inputs.md).
-                Text {
-                    Layout.fillWidth: true
-                    text: {
-                        const ch = "A" + dashConfig.fuelChannel
-                        // The bridge is only opened while the gauge is on.
-                        if (!dashConfig.fuelVisible)
-                            return ch + "  ·  ENABLE TO READ THE ANALOG BRIDGE"
+                StatRow {
+                    label: "SENDER A" + dashConfig.fuelChannel
+                    value: {
+                        // The bridge is only opened while an analog gauge is on.
+                        if (!dashConfig.analogInputsInUse)
+                            return "ENABLE TO READ"
                         if (!analogModel.connected)
-                            return ch + "  ·  ANALOG BRIDGE NOT CONNECTED"
-                        const raw = dashConfig.fuelClusterConnected || analogModel.fuelOhms < 0
-                                ? ""
-                                : analogModel.fuelOhms.toFixed(0) + " Ω  ·  "
+                            return "BRIDGE NOT CONNECTED"
+                        const raw = analogModel.fuelOhms < 0 ? ""
+                                  : analogModel.fuelOhms.toFixed(0) + " Ω · "
                         const reading = analogModel.fuelValid
                                 ? analogModel.fuelLiters.toFixed(1) + " L"
                                 : analogModel.fuelFault
-                        return ch + "  ·  " + raw + analogModel.fuelVolts.toFixed(2) + " V  ·  " + reading
+                        return raw + analogModel.fuelVolts.toFixed(2) + " V · " + reading
                     }
-                    color: !dashConfig.fuelVisible ? "#555555"
-                         : analogModel.connected && analogModel.fuelValid ? "#888888" : "#aa6600"
-                    font.pixelSize: 10
-                    font.family: "monospace"
-                    wrapMode: Text.WordWrap
+                    valueColor: !dashConfig.analogInputsInUse ? "#555555"
+                              : analogModel.connected && analogModel.fuelValid ? "#cccccc" : "#aa6600"
                 }
             }
         }

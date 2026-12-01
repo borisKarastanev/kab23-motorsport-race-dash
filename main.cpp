@@ -128,11 +128,11 @@ int main(int argc, char *argv[])
     QObject::connect(analogProvider.get(), &IAnalogProvider::connectedChanged,
                      &analogModel, &AnalogModel::onConnectedChanged,
                      Qt::QueuedConnection);
-    // The bridge is only looked for while the fuel gauge (today the only
-    // analog consumer) is enabled — a dash without one never opens a port.
-    analogProvider->setEnabled(dashConfig.fuelVisible());
-    QObject::connect(&dashConfig, &DashConfig::fuelVisibleChanged, analogProvider.get(),
-                     [&dashConfig, p = analogProvider.get()] { p->setEnabled(dashConfig.fuelVisible()); });
+    // The bridge is only looked for while an analog gauge is in use — a dash
+    // without one never opens a port.
+    analogProvider->setEnabled(dashConfig.analogInputsInUse());
+    QObject::connect(&dashConfig, &DashConfig::analogInputsInUseChanged, analogProvider.get(),
+                     [&dashConfig, p = analogProvider.get()] { p->setEnabled(dashConfig.analogInputsInUse()); });
 
     // RaceBox provider
     std::unique_ptr<IRaceBoxProvider> raceBoxProvider;
@@ -227,6 +227,11 @@ int main(int argc, char *argv[])
         displayRotation = 0;
     }
     engine.rootContext()->setContextProperty("displayRotation", displayRotation);
+    // Qt applies a DragHandler's axis restriction in window coordinates, so a
+    // swipe that is horizontal in the rotated scene is vertical in the window
+    // at 90/270. Every edge-swipe handler reads this instead of re-deriving it.
+    engine.rootContext()->setContextProperty("displayTurned",
+                                             displayRotation == 90 || displayRotation == 270);
     engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
 
     if (engine.rootObjects().isEmpty())

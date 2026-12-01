@@ -17,6 +17,9 @@ Rectangle {
     // threshold that both files would have to agree on.
     property bool   lowWarningEnabled:   false
     property real   lowWarningThreshold: 0
+    // For a source that decides "low" itself (e.g. fuel, with hysteresis in
+    // the model): forces the low-side warning on, no threshold involved.
+    property bool   lowWarningActive:    false
     property bool   compact:          false
     // False while the source signal is missing or faulted: the reading is
     // replaced by "--" and invalidText (e.g. "NO SIGNAL") takes the unit's
@@ -24,7 +27,8 @@ Rectangle {
     property bool   valid:            true
     property string invalidText:      ""
 
-    readonly property bool   isLowWarning: lowWarningEnabled && value < lowWarningThreshold
+    readonly property bool   isLowWarning: lowWarningActive
+                                           || (lowWarningEnabled && value < lowWarningThreshold)
     readonly property bool   isWarning:    (value >= warningThreshold && value < dangerThreshold)
                                            || isLowWarning
     readonly property bool   isDanger:     value >= dangerThreshold

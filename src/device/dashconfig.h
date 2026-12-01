@@ -1,5 +1,6 @@
 #pragma once
 
+#include "src/analog/analogscaling.h"
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -69,6 +70,11 @@ class DashConfig : public QObject {
     // the bridge). False: cluster removed, the bridge's own pull-up is fitted
     // and the channel is read as sender ohms.
     Q_PROPERTY(bool   fuelClusterConnected   READ fuelClusterConnected   WRITE setFuelClusterConnected   NOTIFY fuelClusterConnectedChanged)
+    // True while any dashboard gauge reads the analog bridge (today: fuel).
+    // The bridge's serial port is only opened while this is set, and the
+    // Settings readouts explain that when it isn't. The next analog gauge ORs
+    // itself in here, in one place.
+    Q_PROPERTY(bool analogInputsInUse READ analogInputsInUse NOTIFY analogInputsInUseChanged)
     // File-only ([Fuel] group) — wiring/calibration facts, not driver settings.
     Q_PROPERTY(int     fuelChannel      READ fuelChannel      CONSTANT)
     Q_PROPERTY(double  fuelPullupOhms   READ fuelPullupOhms   CONSTANT)
@@ -127,6 +133,7 @@ public:
     double  fuelTankCapacityLiters() const { return m_fuelTankCapacityLiters; }
     void    setFuelTankCapacityLiters(double v);
     bool    fuelClusterConnected()   const { return m_fuelClusterConnected; }
+    bool    analogInputsInUse()      const { return m_fuelVisible; }
     void    setFuelClusterConnected(bool v);
     int     fuelChannel()      const { return m_fuelChannel; }
     double  fuelPullupOhms()   const { return m_fuelPullupOhms; }
@@ -179,6 +186,7 @@ signals:
     void fuelLowWarningLitersChanged();
     void fuelTankCapacityLitersChanged();
     void fuelClusterConnectedChanged();
+    void analogInputsInUseChanged();
 
     void coolantWarningTempChanged();
     void coolantDangerTempChanged();
@@ -245,7 +253,7 @@ private:
     double  m_fuelTankCapacityLiters = 62.0;
     bool    m_fuelClusterConnected   = false;
     int     m_fuelChannel      = 0;
-    double  m_fuelPullupOhms   = 330.0;
+    double  m_fuelPullupOhms   = AnalogScaling::kDefaultPullupOhms;
     double  m_fuelDampingSec   = 10.0;
     QString m_fuelTablePullup;
     QString m_fuelTableCluster;
