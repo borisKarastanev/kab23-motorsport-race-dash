@@ -128,6 +128,24 @@ target_link_libraries(tst_dashconfig PRIVATE Qt6::Test)
 add_test(NAME tst_dashconfig COMMAND tst_dashconfig)
 set_tests_properties(tst_dashconfig PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
 
+# ── analogscaling: Arduino bridge wire format + fuel calibration math ─
+add_executable(tst_analogscaling cpp/tst_analogscaling.cpp)
+target_include_directories(tst_analogscaling PRIVATE ${APP_SRC_DIR})
+target_link_libraries(tst_analogscaling PRIVATE Qt6::Test)
+add_test(NAME tst_analogscaling COMMAND tst_analogscaling)
+set_tests_properties(tst_analogscaling PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
+
+# ── analogmodel: fuel damping, faults, staleness, low-fuel hysteresis ─
+add_executable(tst_analogmodel cpp/tst_analogmodel.cpp
+    ${APP_SRC_DIR}/src/analog/analogmodel.cpp
+    ${APP_SRC_DIR}/src/device/dashconfig.cpp
+    ${APP_SRC_DIR}/src/core/logging.cpp
+)
+target_include_directories(tst_analogmodel PRIVATE ${APP_SRC_DIR})
+target_link_libraries(tst_analogmodel PRIVATE Qt6::Test)
+add_test(NAME tst_analogmodel COMMAND tst_analogmodel)
+set_tests_properties(tst_analogmodel PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
+
 # ── uplinkspool: store-and-forward FIFO durability ────────────────────
 # The guarantees that make the uplink safe over a lossy LTE link: FIFO order,
 # survival across a restart, deletion only on PUBACK, bounded growth. Uses a

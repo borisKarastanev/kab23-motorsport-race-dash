@@ -19,7 +19,8 @@ StartLimitBurst=3
 
 [Service]
 User=@DASHBOARD_USER@
-SupplementaryGroups=video render input bluetooth
+# dialout: read the Arduino analog bridge (/dev/race-dash-analog).
+SupplementaryGroups=video render input bluetooth dialout
 Environment=QT_QPA_PLATFORM=eglfs
 Environment=QT_QPA_EGLFS_PHYSICAL_WIDTH=155
 Environment=QT_QPA_EGLFS_PHYSICAL_HEIGHT=86

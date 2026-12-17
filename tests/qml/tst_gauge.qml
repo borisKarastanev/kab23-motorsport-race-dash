@@ -36,6 +36,15 @@ TestCase {
         compare(gauge.isPulsing, true)
     }
 
+    function test_invalidShowsDashesAndFaultText() {
+        const gauge = createTemporaryObject(gaugeComp, null,
+            { decimalPlaces: 1, value: 0, unit: "L", valid: false, invalidText: "OPEN" })
+        compare(gauge.formattedValue, "--")
+        gauge.valid = true
+        gauge.value = 31.04
+        compare(gauge.formattedValue, "31.0")
+    }
+
     function test_formattedValueRespectsDecimalPlaces() {
         const gauge = createTemporaryObject(gaugeComp, null,
             { decimalPlaces: 1, value: 87.66 })

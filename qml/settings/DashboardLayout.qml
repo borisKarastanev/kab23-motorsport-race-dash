@@ -121,6 +121,55 @@ Item {
                     onIncrementRequested: dashConfig.oilDangerTemp += 1
                 }
             }
+
+            // Fuel level from the Arduino analog bridge (E36 tank senders).
+            LayoutCard {
+                entityKey: "fuel"
+                title: "FUEL"
+                enabledValue: dashConfig.fuelVisible
+                position: dashConfig.fuelPosition
+                onEnabledToggled: (value) => dashConfig.fuelVisible = value
+                onModifyRequested: positionModal.open("fuel", "FUEL")
+
+                StepperRow {
+                    label: "LOW WARNING L"
+                    value: dashConfig.fuelLowWarningLiters.toFixed(0)
+                    onDecrementRequested: dashConfig.fuelLowWarningLiters -= 1
+                    onIncrementRequested: dashConfig.fuelLowWarningLiters += 1
+                }
+                StepperRow {
+                    label: "TANK L"
+                    value: dashConfig.fuelTankCapacityLiters.toFixed(0)
+                    onDecrementRequested: dashConfig.fuelTankCapacityLiters -= 1
+                    onIncrementRequested: dashConfig.fuelTankCapacityLiters += 1
+                }
+                ToggleRow {
+                    Layout.fillWidth: true
+                    label: "FACTORY CLUSTER CONNECTED"
+                    checked: dashConfig.fuelClusterConnected
+                    onToggled: dashConfig.fuelClusterConnected = !dashConfig.fuelClusterConnected
+                }
+                // Live, undamped sender reading — what you note down when
+                // calibrating on the car (see docs/analog-inputs.md).
+                StatRow {
+                    label: "SENDER A" + dashConfig.fuelChannel
+                    value: {
+                        // The bridge is only opened while an analog gauge is on.
+                        if (!dashConfig.analogInputsInUse)
+                            return "ENABLE TO READ"
+                        if (!analogModel.connected)
+                            return "BRIDGE NOT CONNECTED"
+                        const raw = analogModel.fuelOhms < 0 ? ""
+                                  : analogModel.fuelOhms.toFixed(0) + " Ω · "
+                        const reading = analogModel.fuelValid
+                                ? analogModel.fuelLiters.toFixed(1) + " L"
+                                : analogModel.fuelFault
+                        return raw + analogModel.fuelVolts.toFixed(2) + " V · " + reading
+                    }
+                    valueColor: !dashConfig.analogInputsInUse ? "#555555"
+                              : analogModel.connected && analogModel.fuelValid ? "#cccccc" : "#aa6600"
+                }
+            }
         }
     }
 

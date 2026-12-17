@@ -22,7 +22,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Quick SerialBus Network Sql)
+# SerialPort: the Arduino analog bridge (fuel level etc.) on USB serial.
+find_package(Qt6 REQUIRED COMPONENTS Core Quick SerialBus SerialPort Network Sql)
 find_package(Qt6 OPTIONAL_COMPONENTS Bluetooth)
 
 # Cloud uplink (Phase 2). Both are hard requirements, not OPTIONAL_COMPONENTS
@@ -42,6 +43,11 @@ find_package(Qt6 OPTIONAL_COMPONENTS Bluetooth)
 # both.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MOSQUITTO REQUIRED IMPORTED_TARGET libmosquitto)
+# mosquitto >= 2.1 (Homebrew on macOS dev machines) includes <cjson/cJSON.h>
+# from its public header, but its .pc file doesn't list cJSON's include path.
+# Headers only — nothing here calls cJSON. Absent on the Pi (bookworm ships
+# mosquitto 2.0.x), so QUIET and optional.
+pkg_check_modules(CJSON QUIET libcjson)
 
 qt_add_resources(RESOURCES resources.qrc)
 
@@ -55,6 +61,11 @@ add_executable(bmw-e46-dash
     src/device/dashconfig.cpp
     src/can/mockcanprovider.cpp
     src/can/realcanprovider.cpp
+    src/analog/analogscaling.h
+    src/analog/ianalogprovider.h
+    src/analog/analogmodel.cpp
+    src/analog/mockanalogprovider.cpp
+    src/analog/arduinoanalogprovider.cpp
     src/race/raceboxdata.h
     src/race/iraceprovider.h
     src/race/raceboxmodel.cpp
@@ -79,6 +90,9 @@ add_executable(bmw-e46-dash
 )
 
 target_include_directories(bmw-e46-dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(CJSON_FOUND)
+    target_include_directories(bmw-e46-dash PRIVATE ${CJSON_INCLUDE_DIRS})
+endif()
 
 # Scoped to updatemodel.cpp only (the sole consumer of DASH_VERSION), not the
 # whole target: target_compile_definitions() would put DASH_VERSION on every
@@ -94,6 +108,7 @@ target_link_libraries(bmw-e46-dash
     Qt6::Core
     Qt6::Quick
     Qt6::SerialBus
+    Qt6::SerialPort
     Qt6::Network
     Qt6::Sql
     PkgConfig::MOSQUITTO

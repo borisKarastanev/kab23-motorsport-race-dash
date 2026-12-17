@@ -54,7 +54,10 @@ Item {
     // it returns to the dashboard, otherwise it pops one level off the stack.
     DragHandler {
         target: null
-        yAxis.enabled: false
+        // Swipes are horizontal in the scene; displayTurned (main.cpp) maps
+        // that onto the window axis Qt actually restricts.
+        xAxis.enabled: !displayTurned
+        yAxis.enabled: displayTurned
 
         property real startX: 0
 

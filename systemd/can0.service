@@ -1,14 +1,18 @@
+# Bound to the stable /dev/race-dash-can symlink (99-race-dash-serial.rules,
+# installed by install.sh), not /dev/ttyACM0: a genuine Arduino Uno — the
+# analog bridge — is also a ttyACM device, and enumeration order would decide
+# which one slcand grabbed.
 [Unit]
 Description=SLCAN interface for WeActStudio USB2CANFD
-After=dev-ttyACM0.device
-BindsTo=dev-ttyACM0.device
+After=dev-race\x2ddash\x2dcan.device
+BindsTo=dev-race\x2ddash\x2dcan.device
 
 [Service]
 Type=forking
-ExecStart=/usr/bin/slcand -o -s6 /dev/ttyACM0 can0
+ExecStart=/usr/bin/slcand -o -s6 /dev/race-dash-can can0
 ExecStartPost=/usr/sbin/ip link set can0 up
 ExecStop=/usr/sbin/ip link set can0 down
 ExecStopPost=/usr/bin/killall slcand
 
 [Install]
-WantedBy=dev-ttyACM0.device
+WantedBy=dev-race\x2ddash\x2dcan.device

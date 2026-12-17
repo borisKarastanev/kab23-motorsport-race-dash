@@ -82,12 +82,17 @@ step "Installing dependencies"
 # to locate libmosquitto, and none of the packages below hard-depend on it. A
 # fresh Pi OS Lite image without it fails at `cmake` — during an on-device
 # update, i.e. after git checkout has already moved the working tree to the new
-# tag. CI never catches this because GitHub's runner image ships it.
+# tag. CI never catches this because GitHub's runner image ships it. The same goes
+# for cmake and the compiler toolchain (build-essential): a fresh Pi OS image
+# has neither, and the build step fails with "cmake: command not found".
 sudo apt install -y \
+    build-essential \
+    cmake \
     pkg-config \
     qt6-base-dev \
     qt6-declarative-dev \
     qt6-serialbus-dev \
+    qt6-serialport-dev \
     qt6-connectivity-dev \
     libmosquitto-dev \
     libqt6sql6-sqlite \
@@ -282,6 +287,29 @@ sudo udevadm control --reload
 # Forcing an add re-runs the rule now, on the already-present device.
 sudo udevadm trigger --action=add --subsystem-match=backlight
 
+step "Naming USB serial adapters"
+# Two USB serial devices can be fitted: the USB2CANFD CAN adapter (SLCAN) and
+# the Arduino Uno analog bridge (fuel level etc.). A genuine Uno enumerates as
+# ttyACM* exactly like the CAN adapter, so "/dev/ttyACM0" could be either, and
+# slcand grabbing the Uno means no CAN at all. Give each a stable name instead:
+#   /dev/race-dash-analog — genuine Arduino (2341/2a03), or a CH340 Uno clone
+#                           (WCH 1a86, ttyUSB only — newer WCH chips such as
+#                           the CH343 enumerate as ttyACM and may be anything,
+#                           including a CAN adapter). Fit only one CH340 device.
+#   /dev/race-dash-can    — any other ttyACM device (the CAN adapter)
+# Matched on ENV{ID_VENDOR_ID} (set by 60-serial.rules' usb_id import) because
+# a negative match on ATTRS{} is true for any parent lacking the attribute.
+sudo mkdir -p /etc/udev/rules.d
+sudo tee /etc/udev/rules.d/99-race-dash-serial.rules > /dev/null << 'RULES'
+SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="2341|2a03", SYMLINK+="race-dash-analog"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ENV{ID_VENDOR_ID}=="1a86", SYMLINK+="race-dash-analog"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}!="2341|2a03", SYMLINK+="race-dash-can"
+RULES
+sudo udevadm control --reload
+# Re-run the rules on adapters already plugged in (USB ttys only — no need to
+# replay every console tty).
+sudo udevadm trigger --action=add --subsystem-match=tty --property-match=ID_BUS=usb
+
 step "Enabling Bluetooth adapter"
 rfkill unblock bluetooth || true
 # Drop-in for bluetooth.service: unblock rfkill just before bluetoothd starts.
@@ -314,11 +342,14 @@ JOURNALD
 sudo systemctl restart systemd-journald
 
 step "Installing systemd CAN service"
+# Disable first so an upgrade drops the old dev-ttyACM0.device.wants/ link
+# from before the unit was bound to /dev/race-dash-can.
+sudo systemctl disable "$CAN_SERVICE" 2>/dev/null || true
 sudo cp "$REPO_DIR/systemd/$CAN_SERVICE" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable "$CAN_SERVICE"
-# Note: 'non-existent unit dev-ttyACM0.device' warning above is expected —
-# that unit is created by udev only when the USB2CAN adapter is plugged in.
+# Note: a 'non-existent unit dev-race\x2ddash\x2dcan.device' warning above is
+# expected — udev creates that unit only when the USB2CAN adapter is plugged in.
 
 step "Configuring clean console boot (kiosk display)"
 # The dashboard drives the DSI panel directly through Qt eglfs (bare KMS), so it
@@ -468,6 +499,74 @@ sudo systemctl disable --now systemd-networkd-wait-online.service 2>/dev/null ||
 sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 sudo systemctl disable --now ModemManager.service triggerhappy.service 2>/dev/null || true
 sudo systemctl disable --now dphys-swapfile.service rpi-eeprom-update.service 2>/dev/null || true
+
+step "Display orientation (optional)"
+# Panels that are natively portrait (e.g. the Raspberry Pi Touch Display 2,
+# 720x1280) need rotating to landscape, and any panel may be mounted upside
+# down. Opt in with DASH_ROTATION=90|180|270, clockwise (e.g.
+# `DASH_ROTATION=270 ./install.sh`). Two things are set from it:
+#
+#   1. The dashboard: a systemd drop-in passing DASH_ROTATION to the app,
+#      which rotates its own Qt Quick scene (QT_QPA_EGLFS_ROTATION would not:
+#      it only affects QWidget raster content).
+#   2. The boot splash and console: the kernel's panel_orientation hint on the
+#      panel's connector in cmdline.txt, which Plymouth and fbcon honour.
+#      eglfs ignores it, so it never double-rotates the dashboard.
+#
+# Both survive later updates: install_dash_service only rewrites the main
+# unit, and in-app updates run this script without the variable, which leaves
+# them untouched. DASH_ROTATION=0 removes both. The splash change needs a reboot.
+ROT_DROPIN_DIR=/etc/systemd/system/$DASH_SERVICE.d
+ROT_DROPIN="$ROT_DROPIN_DIR/display.conf"
+
+# The connected display's DRM connector name (e.g. DSI-1), DSI preferred.
+display_connector() {
+    local s name
+    for s in /sys/class/drm/card*-DSI-*/status /sys/class/drm/card*-*/status; do
+        [ -f "$s" ] && [ "$(cat "$s")" = connected ] || continue
+        name=$(basename "$(dirname "$s")")
+        echo "${name#card*-}"
+        return 0
+    done
+    return 1
+}
+
+# $1 = panel_orientation value, or empty to remove. Replaces any earlier
+# video=<connector>: token (ours or hand-added), so reruns never stack them.
+set_splash_orientation() {
+    local conn mode tok
+    [ -f "$CMDLINE" ] || { echo "WARNING: $CMDLINE not found — splash orientation not set"; return 0; }
+    conn=$(display_connector) || { echo "WARNING: no connected display found — splash orientation not set"; return 0; }
+    sudo sed -i -E "1 s/[[:space:]]*video=${conn}:[^[:space:]]*//g" "$CMDLINE"
+    [ -n "$1" ] || { echo "    (splash orientation removed for $conn)"; return 0; }
+    mode=$(head -n1 /sys/class/drm/card*-"$conn"/modes 2> /dev/null || true)
+    tok="video=${conn}:${mode:+${mode}@60,}panel_orientation=$1"
+    sudo sed -i "1 s|\$| $tok|" "$CMDLINE"
+    echo "    (splash: $tok)"
+}
+
+case "${DASH_ROTATION:-}" in
+    90|180|270)
+        sudo mkdir -p "$ROT_DROPIN_DIR"
+        printf '[Service]\nEnvironment=DASH_ROTATION=%s\n' "$DASH_ROTATION" \
+            | sudo tee "$ROT_DROPIN" > /dev/null
+        sudo systemctl daemon-reload
+        echo "    (rotation $DASH_ROTATION written to $ROT_DROPIN)"
+        case "$DASH_ROTATION" in
+            90)  set_splash_orientation right_side_up ;;
+            180) set_splash_orientation upside_down ;;
+            270) set_splash_orientation left_side_up ;;
+        esac ;;
+    0)
+        sudo rm -f "$ROT_DROPIN"
+        sudo systemctl daemon-reload
+        echo "    (rotation drop-in removed)"
+        set_splash_orientation "" ;;
+    "")
+        echo "    (DASH_ROTATION not set — leaving display orientation unchanged)" ;;
+    *)
+        echo "WARNING: DASH_ROTATION must be 0, 90, 180 or 270 (got '$DASH_ROTATION') — ignored." ;;
+esac
 
 step "Installing XDG autostart (desktop/Wayland/X11 mode)"
 # NOTE: console boot is enforced above, so this desktop-session autostart is

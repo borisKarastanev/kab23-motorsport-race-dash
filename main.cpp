@@ -11,6 +11,9 @@
 #include "src/can/mockcanprovider.h"
 #include "src/device/sdnotify.h"
 #include "src/can/candatamodel.h"
+#include "src/analog/analogmodel.h"
+#include "src/analog/mockanalogprovider.h"
+#include "src/analog/arduinoanalogprovider.h"
 #include "src/device/dashconfig.h"
 #include "src/race/raceboxmodel.h"
 #include "src/race/mockraceboxprovider.h"
@@ -41,6 +44,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName("bmw-e46-dash");
     qRegisterMetaType<QCanBusFrame>("QCanBusFrame");
     qRegisterMetaType<RaceBoxData>("RaceBoxData");
+    qRegisterMetaType<AnalogScaling::Sample>("AnalogScaling::Sample");
 
     // Installs the message handler before anything else logs, so startup
     // messages are captured by the Device Log settings page.
@@ -73,6 +77,7 @@ int main(int argc, char *argv[])
 
     DashConfig       dashConfig;
     CanDataModel     dataModel;
+    AnalogModel      analogModel(&dashConfig);
     RaceBoxModel     raceBoxModel;
     TrackModel       trackModel(&raceBoxModel, useMock);
     SessionModel     sessionModel(&dataModel, &raceBoxModel, &trackModel);
@@ -105,6 +110,29 @@ int main(int argc, char *argv[])
     QObject::connect(canProvider.get(), &ICanProvider::frameReady,
                      &dataModel, &CanDataModel::onFrame,
                      Qt::QueuedConnection);
+
+    // Analog bridge (Arduino Uno on USB serial: fuel level, future sensors).
+    // DASH_ANALOG_PORT forces the real serial provider even under --mock, so
+    // the real parser can be driven from tools/analog-sim.py over a pty while
+    // CAN and the RaceBox stay simulated.
+    std::unique_ptr<IAnalogProvider> analogProvider;
+    const QString analogPortOverride = qEnvironmentVariable("DASH_ANALOG_PORT");
+    if (useMock && analogPortOverride.isEmpty())
+        analogProvider = std::make_unique<MockAnalogProvider>(&dashConfig);
+    else
+        analogProvider = std::make_unique<ArduinoAnalogProvider>(analogPortOverride);
+
+    QObject::connect(analogProvider.get(), &IAnalogProvider::sampleReady,
+                     &analogModel, &AnalogModel::onSample,
+                     Qt::QueuedConnection);
+    QObject::connect(analogProvider.get(), &IAnalogProvider::connectedChanged,
+                     &analogModel, &AnalogModel::onConnectedChanged,
+                     Qt::QueuedConnection);
+    // The bridge is only looked for while an analog gauge is in use — a dash
+    // without one never opens a port.
+    analogProvider->setEnabled(dashConfig.analogInputsInUse());
+    QObject::connect(&dashConfig, &DashConfig::analogInputsInUseChanged, analogProvider.get(),
+                     [&dashConfig, p = analogProvider.get()] { p->setEnabled(dashConfig.analogInputsInUse()); });
 
     // RaceBox provider
     std::unique_ptr<IRaceBoxProvider> raceBoxProvider;
@@ -172,6 +200,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("dashConfig",       &dashConfig);
     engine.rootContext()->setContextProperty("dataModel",       &dataModel);
+    engine.rootContext()->setContextProperty("analogModel",     &analogModel);
     engine.rootContext()->setContextProperty("raceBoxModel",    &raceBoxModel);
     engine.rootContext()->setContextProperty("sessionModel",    &sessionModel);
     engine.rootContext()->setContextProperty("trackModel",      &trackModel);
@@ -184,6 +213,25 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("uplinkModel",     &uplinkModel);
     engine.rootContext()->setContextProperty("cloudConfig",     &cloudConfig);
     engine.rootContext()->setContextProperty("kioskMode",       kioskMode);
+    // Clockwise rotation of the whole UI, for panels that are natively portrait
+    // (e.g. the 720x1280 Raspberry Pi Touch Display 2). Set via DASH_ROTATION in
+    // the service's display.conf drop-in (install.sh). Done in the QML scene,
+    // not via QT_QPA_EGLFS_ROTATION, which only rotates software-rendered
+    // QWidget content and is ignored for Qt Quick; rotating the scene also
+    // remaps touch input for free.
+    int displayRotation = qEnvironmentVariableIntValue("DASH_ROTATION");
+    if (displayRotation != 0 && displayRotation != 90
+        && displayRotation != 180 && displayRotation != 270) {
+        qWarning() << "Ignoring invalid DASH_ROTATION" << displayRotation
+                   << "(expected 0, 90, 180 or 270)";
+        displayRotation = 0;
+    }
+    engine.rootContext()->setContextProperty("displayRotation", displayRotation);
+    // Qt applies a DragHandler's axis restriction in window coordinates, so a
+    // swipe that is horizontal in the rotated scene is vertical in the window
+    // at 90/270. Every edge-swipe handler reads this instead of re-deriving it.
+    engine.rootContext()->setContextProperty("displayTurned",
+                                             displayRotation == 90 || displayRotation == 270);
     engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
 
     if (engine.rootObjects().isEmpty())
@@ -242,5 +290,6 @@ int main(int argc, char *argv[])
 
     canProvider->start();
     raceBoxProvider->start();
+    analogProvider->start();
     return app.exec();
 }
