@@ -56,6 +56,13 @@ void feed(AnalogModel &m, const DashConfig &cfg, double liters, qint64 fromMs, q
         m.ingest(frameFor(cfg, liters), t);
 }
 
+// Feeds `counts` from fromMs through the debounce time, latching its fault.
+void latchFault(AnalogModel &m, int counts, qint64 fromMs)
+{
+    for (qint64 t = fromMs; t <= fromMs + AnalogModel::kFaultDebounceMs; t += 50)
+        m.ingest(rawFrame(counts), t);
+}
+
 } // namespace
 
 class TestAnalogModel : public QObject {
@@ -152,14 +159,12 @@ void TestAnalogModel::openAndShortAreDebounced()
     QCOMPARE(m.fuelFault(), QStringLiteral("OPEN"));
 
     // Shorted to ground.
-    for (qint64 t = 1000; t <= 1000 + AnalogModel::kFaultDebounceMs; t += 50)
-        m.ingest(rawFrame(0), t);
+    latchFault(m, 0, 1000);
     QCOMPARE(m.fuelFault(), QStringLiteral("SHORT"));
 
     // Healthy again: the fault holds until good readings have lasted the
     // debounce time too, then the gauge is reseeded from them.
-    for (qint64 t = 2000; t < 2000 + AnalogModel::kFaultDebounceMs; t += 50)
-        m.ingest(frameFor(cfg, 20.0), t);
+    feed(m, cfg, 20.0, 2000, 2000 + AnalogModel::kFaultDebounceMs);
     QCOMPARE(m.fuelValid(), false);
     QCOMPARE(m.fuelFault(), QStringLiteral("SHORT"));
     m.ingest(frameFor(cfg, 20.0), 2000 + AnalogModel::kFaultDebounceMs);
@@ -173,8 +178,7 @@ void TestAnalogModel::intermittentConnectorKeepsShowingFault()
     DashConfig cfg;
     AnalogModel m(&cfg);
     m.ingest(frameFor(cfg, 31.0), 0);
-    for (qint64 t = 50; t <= 50 + AnalogModel::kFaultDebounceMs; t += 50)
-        m.ingest(rawFrame(kMaxCount), t);
+    latchFault(m, kMaxCount, 50);
     QCOMPARE(m.fuelFault(), QStringLiteral("OPEN"));
 
     // A loose connector: a good frame now and then between open ones. Each
@@ -189,8 +193,7 @@ void TestAnalogModel::intermittentConnectorKeepsShowingFault()
 
     // Seeded from the mean of the recovery window, not its first frame.
     m.ingest(frameFor(cfg, 10.0), t);
-    for (qint64 u = t + 50; u <= t + AnalogModel::kFaultDebounceMs; u += 50)
-        m.ingest(frameFor(cfg, 20.0), u);
+    feed(m, cfg, 20.0, t + 50, t + AnalogModel::kFaultDebounceMs + 1);
     QVERIFY(m.fuelValid());
     QVERIFY2(m.fuelLiters() > 18.0 && m.fuelLiters() < 20.0,
              qPrintable(QString::number(m.fuelLiters())));
@@ -201,8 +204,7 @@ void TestAnalogModel::recoveryAfterLinkLossIsImmediate()
     DashConfig cfg;
     AnalogModel m(&cfg);
     m.ingest(frameFor(cfg, 31.0), 0);
-    for (qint64 t = 50; t <= 50 + AnalogModel::kFaultDebounceMs; t += 50)
-        m.ingest(rawFrame(kMaxCount), t);
+    latchFault(m, kMaxCount, 50);
     QCOMPARE(m.fuelFault(), QStringLiteral("OPEN"));
 
     m.tick(5000); // link lost while open → NO SIGNAL
@@ -314,8 +316,7 @@ void TestAnalogModel::clusterModeReadsVolts()
     QVERIFY(std::abs(m.fuelVolts() - 2.20) < 0.01);
 
     // Cluster unpowered (ignition off) reads ~0 V → NO SIGNAL, not "empty".
-    for (qint64 t = 50; t <= 50 + AnalogModel::kFaultDebounceMs; t += 50)
-        m.ingest(rawFrame(0), t);
+    latchFault(m, 0, 50);
     QCOMPARE(m.fuelValid(), false);
     QCOMPARE(m.fuelFault(), QStringLiteral("NO SIGNAL"));
 }

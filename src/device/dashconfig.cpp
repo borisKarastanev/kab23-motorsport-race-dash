@@ -313,11 +313,21 @@ void DashConfig::persist()
 {
     QSettings s(configPath(), QSettings::IniFormat);
 
+    // File-only keys (CONSTANT, no UI, read once at startup) may be hand-edited
+    // while the dash runs. Writing back the values loaded at startup would
+    // silently revert those edits on the next settings change or at shutdown,
+    // so they are only filled in when missing (an older config), never
+    // overwritten. Keys with a setter always take the in-memory value.
+    const auto writeIfMissing = [&s](const QString &key, const QVariant &value) {
+        if (!s.contains(key))
+            s.setValue(key, value);
+    };
+
     s.setValue("SchemaVersion", kSchemaVersion);
 
     s.beginGroup("LedStrip");
-    s.setValue("LedCount",        m_ledCount);
-    s.setValue("FlashIntervalMs", m_flashIntervalMs);
+    writeIfMissing("LedCount",        m_ledCount);
+    writeIfMissing("FlashIntervalMs", m_flashIntervalMs);
     s.setValue("Pair0Rpm",        m_pair0Rpm);
     s.setValue("Pair1Rpm",        m_pair1Rpm);
     s.setValue("Pair2Rpm",        m_pair2Rpm);
@@ -352,15 +362,7 @@ void DashConfig::persist()
     s.setValue("ClusterConnected",   m_fuelClusterConnected);
     s.setValue("TankCapacityLiters", m_fuelTankCapacityLiters);
     s.setValue("LowWarningLiters",   m_fuelLowWarningLiters);
-    // File-only keys (no UI, read once at startup) are hand-edited while the
-    // dash runs — calibrating means editing the table with the FUEL card open.
-    // Writing back the values loaded at startup would silently revert those
-    // edits on the next settings change or on shutdown, so only fill in keys
-    // that are missing (an older config), never overwrite one.
-    const auto writeIfMissing = [&s](const QString &key, const QVariant &value) {
-        if (!s.contains(key))
-            s.setValue(key, value);
-    };
+    // Calibration edits the tables with the FUEL card open — see writeIfMissing.
     writeIfMissing("Channel",      m_fuelChannel);
     writeIfMissing("PullupOhms",   m_fuelPullupOhms);
     writeIfMissing("DampingSec",   m_fuelDampingSec);
@@ -369,7 +371,7 @@ void DashConfig::persist()
     s.endGroup();
 
     s.beginGroup("RaceBox");
-    s.setValue("DeviceName", m_raceBoxDeviceName);
+    writeIfMissing("DeviceName", m_raceBoxDeviceName);
     s.endGroup();
 
     s.sync();

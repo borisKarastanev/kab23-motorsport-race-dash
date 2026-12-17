@@ -394,6 +394,8 @@ void TestDashConfig::fuelFileOnlyKeysSurviveRuntimeSaves()
             QSettings s(configPath(), QSettings::IniFormat);
             s.setValue("Fuel/TablePullup", edited);
             s.setValue("Fuel/DampingSec", 4);
+            s.setValue("LedStrip/LedCount", 12);       // other file-only keys
+            s.setValue("RaceBox/DeviceName", "RaceBox Mini S");
             s.sync();
         }
         cfg.setFuelTankCapacityLiters(65); // runtime change → persist()
@@ -403,6 +405,8 @@ void TestDashConfig::fuelFileOnlyKeysSurviveRuntimeSaves()
     QCOMPARE(reloaded.fuelTablePullup(), edited);
     QCOMPARE(reloaded.fuelDampingSec(), 4.0);
     QCOMPARE(reloaded.fuelTankCapacityLiters(), 65.0);
+    QCOMPARE(reloaded.ledCount(), 12);
+    QCOMPARE(reloaded.raceBoxDeviceName(), QStringLiteral("RaceBox Mini S"));
 }
 
 void TestDashConfig::fuelFileOnlyKeysAreAddedWhenMissing()

@@ -94,7 +94,7 @@ private:
     double capacity() const;
     void   resetFuelFilter() { m_lastFilterMs = -1; }
     QString classifyFault(double raw) const; // "" | "OPEN" | "SHORT" | "NO SIGNAL"
-    void   setFuelValid(bool v, const QString &fault);
+    void   setFuelValid(bool v, const QString &fault, bool fromReading = false);
     void   updateLow();
     quint8 validMask() const; // bit i = channelValid(i)
     void   emitNotifications();
@@ -117,17 +117,15 @@ private:
     qint64  m_lastFilterMs = -1;   // -1 = filter unseeded
     bool    m_fuelValid = false;
     QString m_fuelFault;
+    // One debounce for both directions: the latest classification ("" = good)
+    // and since when it has held. -1 = re-arm on the next frame.
     QString m_pendingFault;
-    qint64  m_pendingFaultSinceMs = -1;
-    // Recovery from a fault latched by the readings themselves (OPEN/SHORT,
-    // cluster 0 V): good readings must last kFaultDebounceMs too, and the
-    // filter is seeded from their mean, not from one possibly-bouncing frame.
-    // Not used after NO SIGNAL from staleness/disconnect — the first frame of
-    // a link that comes back is as trustworthy as any other.
+    qint64  m_pendingSinceMs = -1;
+    // The fault was latched by the readings (OPEN/SHORT, cluster 0 V), so
+    // clearing it is debounced too. A stale or lost link is not: its first
+    // frame back is as trustworthy as any other.
     bool    m_readingFault = false;
-    qint64  m_goodSinceMs  = -1;
-    double  m_goodSum      = 0.0;
-    int     m_goodCount    = 0;
+    int     m_goodCount    = 0;   // frames in the current recovery window
     // Hysteresis state, kept across invalid periods so a brief dropout while
     // low doesn't reset it (8.5 L with an 8 L threshold must stay low after a
     // 1 s NO SIGNAL blip, not need to fall below 8 L again).

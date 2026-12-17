@@ -37,8 +37,7 @@ AnalogModel::AnalogModel(const DashConfig *config, QObject *parent)
     // reading means — restart the filter instead of blending old and new.
     connect(config, &DashConfig::fuelClusterConnectedChanged, this, [this] {
         resetFuelFilter();
-        m_pendingFault.clear();
-        m_goodSinceMs = -1; // a recovery window mixing Ω and V is meaningless
+        m_pendingSinceMs = -1; // don't debounce across Ω and V readings
         m_dirty |= kDirtyFuel;
     });
 }
@@ -109,43 +108,33 @@ void AnalogModel::ingest(const AnalogScaling::Sample &s, qint64 nowMs)
         : AnalogScaling::countsToOhmsPullup(m_ch[m_fuelCh].counts, m_config->fuelPullupOhms());
 
     const QString fault = classifyFault(raw);
+    // A single bad frame (connector bounce, ignition noise) must not blank the
+    // gauge, and a single good one must not clear a latched fault: either
+    // state has to hold for kFaultDebounceMs before it takes effect.
+    if (fault != m_pendingFault || m_pendingSinceMs < 0) {
+        m_pendingFault   = fault;
+        m_pendingSinceMs = nowMs;
+        m_goodCount      = 0;
+    }
+    const bool held = nowMs - m_pendingSinceMs >= kFaultDebounceMs;
     if (!fault.isEmpty()) {
-        m_goodSinceMs = -1; // any bad frame restarts a recovery window
-        // A single bad frame (connector bounce, ignition noise) must not blank
-        // the gauge — the fault has to persist before it latches.
-        if (m_pendingFault != fault) {
-            m_pendingFault = fault;
-            m_pendingFaultSinceMs = nowMs;
-        }
-        if (nowMs - m_pendingFaultSinceMs >= kFaultDebounceMs && m_fuelFault != fault) {
+        if (held && m_fuelFault != fault) {
             qCWarning(lcAnalog) << "Fuel sender fault:" << fault << "raw" << raw;
-            setFuelValid(false, fault);
-            m_readingFault = true;
+            setFuelValid(false, fault, true);
         }
         return;
     }
-    m_pendingFault.clear();
 
-    const double target = AnalogScaling::interpolate(cluster ? m_clusterTable : m_pullupTable, raw);
+    double target = AnalogScaling::interpolate(cluster ? m_clusterTable : m_pullupTable, raw);
     if (m_readingFault) {
-        // Symmetric with fault entry: an intermittent connector must keep
-        // showing its fault, not flick between it and a lone raw reading.
-        if (m_goodSinceMs < 0) {
-            m_goodSinceMs = nowMs;
-            m_goodSum = 0.0;
-            m_goodCount = 0;
-        }
-        m_goodSum += target;
-        ++m_goodCount;
-        if (nowMs - m_goodSinceMs < kFaultDebounceMs)
+        // Running mean of the recovery window, kept in m_fuelFraction (unused
+        // while invalid); the filter is then seeded from it, not from a lone
+        // frame of a connector that may still be bouncing.
+        m_fuelFraction += (target - m_fuelFraction) / ++m_goodCount;
+        if (!held)
             return;
         qCInfo(lcAnalog) << "Fuel sender recovered from" << m_fuelFault;
-        m_fuelFraction = m_goodSum / m_goodCount;
-        m_lastFilterMs = nowMs;
-        m_goodSinceMs  = -1;
-        m_dirty |= kDirtyFuel;
-        setFuelValid(true, QString()); // also clears m_readingFault
-        return;
+        target = m_fuelFraction;
     }
     if (m_lastFilterMs < 0) {
         // Seed straight from the first good reading (at boot, or after any
@@ -199,16 +188,13 @@ void AnalogModel::onConnectedChanged(bool c)
         setFuelValid(false, kFaultNoSignal);
 }
 
-void AnalogModel::setFuelValid(bool v, const QString &fault)
+void AnalogModel::setFuelValid(bool v, const QString &fault, bool fromReading)
 {
     if (v == m_fuelValid && fault == m_fuelFault)
         return;
     m_fuelValid = v;
     m_fuelFault = fault;
-    // The callers that latch a reading fault set it again right after; any
-    // other change (valid again, or NO SIGNAL from a stale link) ends it.
-    m_readingFault = false;
-    m_goodSinceMs  = -1;
+    m_readingFault = !v && fromReading;
     if (!v)
         resetFuelFilter();
     m_dirty |= kDirtyFuel;
