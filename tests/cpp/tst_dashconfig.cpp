@@ -59,6 +59,8 @@ private slots:
     void fuelCapacityKeepsWarningBelowIt();
     void fuelSettingsRoundTrip();
     void fuelHandEditedTableIsParsedOrRejected();
+    void fuelFileOnlyKeysSurviveRuntimeSaves();
+    void fuelFileOnlyKeysAreAddedWhenMissing();
 };
 
 void TestDashConfig::init()
@@ -377,6 +379,48 @@ void TestDashConfig::fuelHandEditedTableIsParsedOrRejected()
     DashConfig cfg;
     QCOMPARE(cfg.fuelTablePullup(), QStringLiteral("22:0, 140:0.25, 260:0.5, 380:0.75, 505:1"));
     QCOMPARE(cfg.fuelTableCluster(), QStringLiteral("0.2:0, 1.33:0.25, 2.2:0.5, 2.95:0.75, 3.53:1")); // invalid → default
+}
+
+void TestDashConfig::fuelFileOnlyKeysSurviveRuntimeSaves()
+{
+    // Calibration workflow: the dash is running (it loaded the default table)
+    // while the table is edited in the file. A later settings change, and the
+    // shutdown flush, must not write the stale startup value back over it.
+    const QString edited = QStringLiteral("22:0, 140:0.25, 260:0.5, 380:0.75, 505:1");
+    {
+        DashConfig cfg;
+        QCOMPARE(cfg.fuelTablePullup(), QStringLiteral("20:0, 520:1"));
+        {
+            QSettings s(configPath(), QSettings::IniFormat);
+            s.setValue("Fuel/TablePullup", edited);
+            s.setValue("Fuel/DampingSec", 4);
+            s.sync();
+        }
+        cfg.setFuelTankCapacityLiters(65); // runtime change → persist()
+    } // dtor flushes the pending persist too
+
+    DashConfig reloaded;
+    QCOMPARE(reloaded.fuelTablePullup(), edited);
+    QCOMPARE(reloaded.fuelDampingSec(), 4.0);
+    QCOMPARE(reloaded.fuelTankCapacityLiters(), 65.0);
+}
+
+void TestDashConfig::fuelFileOnlyKeysAreAddedWhenMissing()
+{
+    // A config from before the fuel feature has no [Fuel] keys; the first
+    // save fills them in so they're there to hand-edit.
+    QFile f(configPath());
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write("SchemaVersion=2\n[Gauges]\nRPM.Visible=true\n");
+    f.close();
+    {
+        DashConfig cfg;
+        cfg.setFuelVisible(true);
+    }
+    QSettings s(configPath(), QSettings::IniFormat);
+    QVERIFY(s.contains("Fuel/TablePullup"));
+    QVERIFY(s.contains("Fuel/PullupOhms"));
+    QVERIFY(s.contains("Fuel/DampingSec"));
 }
 
 QTEST_GUILESS_MAIN(TestDashConfig)

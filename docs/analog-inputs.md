@@ -148,7 +148,10 @@ A saddle tank rarely does, so measure your car:
    Use `TableCluster` with volts instead when the cluster is kept. Points can be
    in any order. A table with fewer than two valid points falls back to the
    default and logs a warning.
-5. Restart the dash service.
+5. Restart the dash service. You can edit the file while the dash runs:
+   saving a setting never overwrites the hand-edited keys (`Channel`,
+   `PullupOhms`, `DampingSec`, the tables). The dash only reads them at
+   startup.
 
 Other `[Fuel]` keys: `Channel` (0–5 = A0–A5), `PullupOhms`, `DampingSec`
 (default 10 s, against slosh), `TankCapacityLiters`, `LowWarningLiters`.
@@ -162,7 +165,10 @@ Other `[Fuel]` keys: `Channel` (0–5 = A0–A5), `PullupOhms`, `DampingSec`
 - **Low fuel.** The gauge pulses below **LOW WARNING L** and clears only 1 L
   above it, so slosh around the line can't flicker the alarm.
 - **Faults.** These show as `--` plus a reason. A fault must last 500 ms before
-  it is shown, so a single noisy frame doesn't blank the gauge.
+  it is shown, so a single noisy frame doesn't blank the gauge. Clearing an
+  `OPEN`/`SHORT` works the same way: the readings must stay good for 500 ms,
+  so a loose connector keeps showing its fault instead of flickering. A bridge
+  that comes back after `NO SIGNAL` is shown at once.
 
   | Reason | Meaning |
   |---|---|

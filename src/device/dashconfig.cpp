@@ -349,14 +349,23 @@ void DashConfig::persist()
     s.endGroup();
 
     s.beginGroup("Fuel");
-    s.setValue("Channel",            m_fuelChannel);
     s.setValue("ClusterConnected",   m_fuelClusterConnected);
-    s.setValue("PullupOhms",         m_fuelPullupOhms);
     s.setValue("TankCapacityLiters", m_fuelTankCapacityLiters);
     s.setValue("LowWarningLiters",   m_fuelLowWarningLiters);
-    s.setValue("DampingSec",         m_fuelDampingSec);
-    s.setValue("TablePullup",        m_fuelTablePullup);
-    s.setValue("TableCluster",       m_fuelTableCluster);
+    // File-only keys (no UI, read once at startup) are hand-edited while the
+    // dash runs — calibrating means editing the table with the FUEL card open.
+    // Writing back the values loaded at startup would silently revert those
+    // edits on the next settings change or on shutdown, so only fill in keys
+    // that are missing (an older config), never overwrite one.
+    const auto writeIfMissing = [&s](const QString &key, const QVariant &value) {
+        if (!s.contains(key))
+            s.setValue(key, value);
+    };
+    writeIfMissing("Channel",      m_fuelChannel);
+    writeIfMissing("PullupOhms",   m_fuelPullupOhms);
+    writeIfMissing("DampingSec",   m_fuelDampingSec);
+    writeIfMissing("TablePullup",  m_fuelTablePullup);
+    writeIfMissing("TableCluster", m_fuelTableCluster);
     s.endGroup();
 
     s.beginGroup("RaceBox");

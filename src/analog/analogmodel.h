@@ -67,7 +67,7 @@ public:
     void flushNotifications() { emitNotifications(); }
 
     static constexpr qint64 kStaleMs          = 1000; // no frame for this long → NO SIGNAL
-    static constexpr qint64 kFaultDebounceMs  = 500;  // fault must persist this long to latch
+    static constexpr qint64 kFaultDebounceMs  = 500;  // a fault must persist this long to latch, and good readings this long to clear it
     static constexpr double kLowHysteresisL   = 1.0;
     static constexpr double kShortOhms        = 5.0;
     static constexpr double kOpenFactor       = 1.5;  // > 1.5 × table max ohms → OPEN
@@ -119,6 +119,15 @@ private:
     QString m_fuelFault;
     QString m_pendingFault;
     qint64  m_pendingFaultSinceMs = -1;
+    // Recovery from a fault latched by the readings themselves (OPEN/SHORT,
+    // cluster 0 V): good readings must last kFaultDebounceMs too, and the
+    // filter is seeded from their mean, not from one possibly-bouncing frame.
+    // Not used after NO SIGNAL from staleness/disconnect — the first frame of
+    // a link that comes back is as trustworthy as any other.
+    bool    m_readingFault = false;
+    qint64  m_goodSinceMs  = -1;
+    double  m_goodSum      = 0.0;
+    int     m_goodCount    = 0;
     // Hysteresis state, kept across invalid periods so a brief dropout while
     // low doesn't reset it (8.5 L with an 8 L threshold must stay low after a
     // 1 s NO SIGNAL blip, not need to fall below 8 L again).

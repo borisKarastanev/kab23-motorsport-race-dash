@@ -38,6 +38,7 @@ AnalogModel::AnalogModel(const DashConfig *config, QObject *parent)
     connect(config, &DashConfig::fuelClusterConnectedChanged, this, [this] {
         resetFuelFilter();
         m_pendingFault.clear();
+        m_goodSinceMs = -1; // a recovery window mixing Ω and V is meaningless
         m_dirty |= kDirtyFuel;
     });
 }
@@ -109,6 +110,7 @@ void AnalogModel::ingest(const AnalogScaling::Sample &s, qint64 nowMs)
 
     const QString fault = classifyFault(raw);
     if (!fault.isEmpty()) {
+        m_goodSinceMs = -1; // any bad frame restarts a recovery window
         // A single bad frame (connector bounce, ignition noise) must not blank
         // the gauge — the fault has to persist before it latches.
         if (m_pendingFault != fault) {
@@ -118,12 +120,33 @@ void AnalogModel::ingest(const AnalogScaling::Sample &s, qint64 nowMs)
         if (nowMs - m_pendingFaultSinceMs >= kFaultDebounceMs && m_fuelFault != fault) {
             qCWarning(lcAnalog) << "Fuel sender fault:" << fault << "raw" << raw;
             setFuelValid(false, fault);
+            m_readingFault = true;
         }
         return;
     }
     m_pendingFault.clear();
 
     const double target = AnalogScaling::interpolate(cluster ? m_clusterTable : m_pullupTable, raw);
+    if (m_readingFault) {
+        // Symmetric with fault entry: an intermittent connector must keep
+        // showing its fault, not flick between it and a lone raw reading.
+        if (m_goodSinceMs < 0) {
+            m_goodSinceMs = nowMs;
+            m_goodSum = 0.0;
+            m_goodCount = 0;
+        }
+        m_goodSum += target;
+        ++m_goodCount;
+        if (nowMs - m_goodSinceMs < kFaultDebounceMs)
+            return;
+        qCInfo(lcAnalog) << "Fuel sender recovered from" << m_fuelFault;
+        m_fuelFraction = m_goodSum / m_goodCount;
+        m_lastFilterMs = nowMs;
+        m_goodSinceMs  = -1;
+        m_dirty |= kDirtyFuel;
+        setFuelValid(true, QString()); // also clears m_readingFault
+        return;
+    }
     if (m_lastFilterMs < 0) {
         // Seed straight from the first good reading (at boot, or after any
         // invalid spell): ramping up from 0 L would flash the low-fuel
@@ -182,6 +205,10 @@ void AnalogModel::setFuelValid(bool v, const QString &fault)
         return;
     m_fuelValid = v;
     m_fuelFault = fault;
+    // The callers that latch a reading fault set it again right after; any
+    // other change (valid again, or NO SIGNAL from a stale link) ends it.
+    m_readingFault = false;
+    m_goodSinceMs  = -1;
     if (!v)
         resetFuelFilter();
     m_dirty |= kDirtyFuel;
