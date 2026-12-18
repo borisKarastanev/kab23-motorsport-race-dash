@@ -363,26 +363,12 @@ void RaceBoxModel::onConnectionStateChanged(bool connected)
 
 void RaceBoxModel::onBatteryChanged(int percent, bool charging)
 {
-    applyBattery(percent, charging);
-}
-
-void RaceBoxModel::applyBattery(int percent, bool charging)
-{
     percent = std::clamp(percent, 0, 100);
     if (!m_batteryKnown)              { m_batteryKnown    = true;     m_dirty |= kDirtyBattery; }
     if (m_batteryPercent  != percent)  { m_batteryPercent  = percent;  m_dirty |= kDirtyBattery; }
     if (m_batteryCharging != charging) { m_batteryCharging = charging; m_dirty |= kDirtyCharging; }
 }
 
-double RaceBoxModel::maxLatG() const
-{
-    return m_sessionHasImu ? m_maxLatG : std::numeric_limits<double>::quiet_NaN();
-}
-
-double RaceBoxModel::maxLonG() const
-{
-    return m_sessionHasImu ? m_maxLonG : std::numeric_limits<double>::quiet_NaN();
-}
 
 void RaceBoxModel::onData(const GpsData &d)
 {
@@ -436,7 +422,7 @@ void RaceBoxModel::onData(const GpsData &d)
     }
 
     if (d.batteryPercent >= 0)
-        applyBattery(d.batteryPercent, d.batteryCharging);
+        onBatteryChanged(d.batteryPercent, d.batteryCharging);
 
     int kmhInt = static_cast<int>(d.speedMmS / kMmSPerKmh);
     if (kmhInt < kStationarySpeedKmh) kmhInt = 0; // floor GPS jitter to a steady 0 while parked

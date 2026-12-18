@@ -33,8 +33,17 @@ private:
 
     void beginStreaming();
 
-    Device  m_device;
-    int     m_tickHz;
+    // Everything that differs between the simulated devices, in one place.
+    struct Profile {
+        int  tickHz;
+        bool hasImu;
+        int  batteryPct;        // in every sample when inPacket, else once via batteryChanged()
+        bool batteryInPacket;
+        int  configureMs;       // "CONFIGURING" phase before the link comes up; 0 = none
+    };
+    static Profile profileFor(Device device);
+
+    const Profile m_profile;
     QTimer  m_timer;
     QTimer  m_configureTimer;
     quint64 m_tick          = 0;

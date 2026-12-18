@@ -28,7 +28,6 @@ public:
 
     void start() override;
     void stop()  override;
-    int  restartCooldownMs() const override { return kTeardownSettleMs; }
 
 protected:
     virtual QString        deviceLabel() const = 0;   // for logs, e.g. "RaceBox Mini"
@@ -45,10 +44,8 @@ protected:
     { Q_UNUSED(uuid) Q_UNUSED(value) }
     // The link went down (or stop() was called): reset per-connection state.
     virtual void onLinkDown() {}
-    // Delay before rescanning after a disconnect. 5 s by default: an immediate
-    // reconnect reuses stale BlueZ D-Bus GATT objects and fails with
-    // InvalidService, so BlueZ needs time to fully tear the connection down.
-    virtual int  reconnectDelayMs() const { return 5000; }
+    // Delay before rescanning after a disconnect. kTeardownSettleMs by default.
+    virtual int  reconnectDelayMs() const { return kTeardownSettleMs; }
 
     // Writes to a characteristic of serviceUuid(), split into chunks that fit
     // the negotiated ATT MTU. Uses write-with-response when the characteristic
@@ -60,7 +57,6 @@ protected:
     // Drops the current link now (no waiting for BlueZ to report it); the usual
     // reconnect path follows after reconnectDelayMs().
     void disconnectDevice() { dropLink("requested by integration"); }
-    bool isLinkReady() const { return m_ready; }
 
 private slots:
     void onDeviceDiscovered(const QBluetoothDeviceInfo &info);
@@ -84,8 +80,10 @@ private:
     // no data.
     void dropLink(const char *reason);
 
-    // BlueZ needs this long to tear a connection down before the same device
-    // can be reconnected cleanly.
+    // BlueZ needs this long to tear a connection down before a device can be
+    // reconnected cleanly: an immediate reconnect reuses stale D-Bus GATT
+    // objects and fails with InvalidService. Applies across instances too —
+    // see start() — since switching integrations replaces the provider.
     static constexpr int kTeardownSettleMs = 5000;
     // Connected → notifications enabled must finish within this, or the link
     // is dropped and retried.

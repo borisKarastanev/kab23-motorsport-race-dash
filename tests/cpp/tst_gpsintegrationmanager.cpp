@@ -4,7 +4,6 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QPointer>
-#include <QElapsedTimer>
 
 #include "src/core/apppaths.h"
 #include "src/device/dashconfig.h"
@@ -19,11 +18,10 @@ class FakeProvider : public IGpsProvider {
 public:
     explicit FakeProvider(QString id) : id(std::move(id)) {}
     void start() override { ++starts; }
-    void stop()  override { ++stops; }
-    int  restartCooldownMs() const override { return cooldownMs; }
+    // IGpsProvider contract: stop() reports the device gone.
+    void stop()  override { ++stops; emit connectionStateChanged(false); }
 
     QString id;
-    int cooldownMs = 0;
     int starts = 0;
     int stops  = 0;
 };
@@ -40,12 +38,10 @@ struct Rig {
     DashConfig   config;
     RaceBoxModel model;
     QStringList  created;              // ids, in creation order
-    int          cooldownMs = 0;       // given to every provider created
     QPointer<FakeProvider> last;
     GpsIntegrationManager manager{&config, &model, [this](const QString &id) {
         created << id;
         auto p = std::make_unique<FakeProvider>(id);
-        p->cooldownMs = cooldownMs;
         last = p.get();
         return std::unique_ptr<IGpsProvider>(std::move(p));
     }};
@@ -67,8 +63,7 @@ private slots:
     void switchingResetsTheModelLink();
     void providerSamplesReachTheModel();
     void statusTextFollowsTheActiveProviderOnly();
-    void nextProviderWaitsOutTheCooldown();
-    void switchingDuringCooldownKeepsTheOriginalClock();
+    void unknownStoredIntegrationStartsNone();
 };
 
 void TestGpsIntegrationManager::init()
@@ -203,43 +198,15 @@ void TestGpsIntegrationManager::statusTextFollowsTheActiveProviderOnly()
     QCOMPARE(rig.manager.statusText(), QString());
 }
 
-void TestGpsIntegrationManager::nextProviderWaitsOutTheCooldown()
+void TestGpsIntegrationManager::unknownStoredIntegrationStartsNone()
 {
-    Rig rig;
-    rig.cooldownMs = 300;
+    // DashConfig stores whatever it is given; the manager decides validity.
+    // A hand-edited or retired id starts no GPS and is replaced with "none".
+    Rig rig{QStringLiteral("garmin")};
     rig.manager.start();
-    QCOMPARE(rig.last->starts, 1);          // nothing stopped before: no wait
-
-    // Quick off/on of the same integration: the new link must not start
-    // while the old one is still being torn down.
-    rig.manager.setEnabled("racebox", false);
-    rig.manager.setEnabled("racebox", true);
-    QCOMPARE(rig.manager.active(), QStringLiteral("racebox"));
-    QCOMPARE(rig.last->starts, 0);
-    QTest::qWait(100);
-    QCOMPARE(rig.last->starts, 0);
-    QTRY_COMPARE_WITH_TIMEOUT(rig.last->starts, 1, 1000);
-}
-
-void TestGpsIntegrationManager::switchingDuringCooldownKeepsTheOriginalClock()
-{
-    // Correct: RaceBox starts ~1000 ms after the first stop. Wrong (clock
-    // restarted by the never-started Dragy): ~1600 ms. Checked at ~1300 ms,
-    // leaving 300 ms of slack either side for a loaded CI box.
-    Rig rig;
-    rig.cooldownMs = 1000;
-    rig.manager.start();
-
-    QElapsedTimer sinceFirstStop;
-    rig.manager.setEnabled("dragy", true);  // racebox stopped → clock starts
-    sinceFirstStop.start();
-    QTest::qWait(600);
-    rig.manager.setEnabled("racebox", true);
-    QCOMPARE(rig.created, (QStringList{"racebox", "dragy", "racebox"}));
-    QCOMPARE(rig.last->starts, 0);
-
-    QTest::qWait(int(qMax<qint64>(0, 1300 - sinceFirstStop.elapsed())));
-    QCOMPARE(rig.last->starts, 1);
+    QVERIFY(rig.created.isEmpty());
+    QCOMPARE(rig.manager.active(), QString());
+    QCOMPARE(rig.config.gpsIntegration(), QStringLiteral("none"));
 }
 
 QTEST_GUILESS_MAIN(TestGpsIntegrationManager)

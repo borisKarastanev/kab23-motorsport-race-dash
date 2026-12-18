@@ -174,7 +174,7 @@ public:
     QString raceBoxDeviceName()  const { return m_raceBoxDeviceName; }
 
     QString gpsIntegration()     const { return m_gpsIntegration; }
-    // Ignores anything but "racebox" / "dragy" / "none".
+    // Stores any non-empty id; validity is GpsIntegrationManager's call.
     void    setGpsIntegration(const QString &id);
     QString dragyDeviceName()    const { return m_dragyDeviceName; }
     int     dragyRateHz()        const { return m_dragyRateHz; }

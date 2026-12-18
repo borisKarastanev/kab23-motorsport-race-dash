@@ -320,11 +320,11 @@ void DashConfig::load()
 
     s.beginGroup("Gps");
     {
+        // Stored as given (normalised); which ids are valid is
+        // GpsIntegrationManager's call — an unknown one starts no GPS.
         const QString id = s.value("Integration", m_gpsIntegration).toString().trimmed().toLower();
-        if (id == "racebox" || id == "dragy" || id == "none")
+        if (!id.isEmpty())
             m_gpsIntegration = id;
-        else
-            qWarning() << "dashboard.conf: unknown [Gps] Integration" << id << "— using" << m_gpsIntegration;
     }
     s.endGroup();
 
@@ -544,8 +544,7 @@ void DashConfig::setFuelTankCapacityLiters(double v)
 
 void DashConfig::setGpsIntegration(const QString &id)
 {
-    if (id != "racebox" && id != "dragy" && id != "none") return;
-    if (id == m_gpsIntegration) return;
+    if (id.isEmpty() || id == m_gpsIntegration) return;
     m_gpsIntegration = id;
     emit gpsIntegrationChanged();
     schedulePersist();

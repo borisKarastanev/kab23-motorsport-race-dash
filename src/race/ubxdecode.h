@@ -32,9 +32,8 @@ constexpr quint8 kClsCfg    = 0x06;
 constexpr quint8 kIdValGet  = 0x8B;
 QHash<quint32, quint64> parseValGet(const QByteArray &payload);
 
-// UBX-ACK-ACK / ACK-NAK (class 0x05, id 0x01 / 0x00).
+// UBX-ACK-NAK (class 0x05, id 0x00): a configuration command was rejected.
 constexpr quint8 kClsAck = 0x05;
-constexpr quint8 kIdAck  = 0x01;
 constexpr quint8 kIdNak  = 0x00;
 
 } // namespace Ubx

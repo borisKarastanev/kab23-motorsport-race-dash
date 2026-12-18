@@ -1,10 +1,8 @@
 #pragma once
 
 #include "src/race/igpsprovider.h"
-#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
-#include <QTimer>
 #include <QVariantList>
 #include <functional>
 #include <memory>
@@ -17,9 +15,10 @@ class RaceBoxModel;
 // RaceBoxModel (lap timer, speed fallback, session G, GPS time), and two BLE
 // GPS units racing to drive it would make no sense. None at all is allowed.
 //
-// Switching tears the old provider down completely (stop() releases the
-// Bluetooth adapter), resets the model's link state as if the old device had
-// disconnected, then builds and starts the new one. Lap state and finish lines
+// Switching stops the old provider (a full teardown that also tells the model
+// the device is gone), then builds and starts the new one. Waiting for BlueZ
+// to settle between two links is the BLE provider's own business
+// (BleGpsProviderBase::start()). Lap state and finish lines
 // are kept: they belong to the track, not to the device.
 //
 // Which provider class an id maps to (real BLE or mock) is the factory's call,
@@ -64,7 +63,6 @@ signals:
 
 private:
     void switchTo(const QString &id);
-    void startProvider();
     void setStatusText(const QString &text);
     static bool isKnown(const QString &id);
 
@@ -74,13 +72,4 @@ private:
     QString       m_active;
     QString       m_statusText;
     std::unique_ptr<IGpsProvider> m_provider;
-
-    // Cooldown left by the last provider stopped (IGpsProvider::
-    // restartCooldownMs): the next one starts only after it has passed, so a
-    // quick off/on or back-and-forth switch can't reconnect into BlueZ's
-    // half-torn-down link. m_startTimer holds the pending deferred start.
-    QElapsedTimer m_sinceStop;
-    int           m_cooldownMs = 0;
-    QTimer        m_startTimer;
-    bool          m_providerStarted = false; // m_provider->start() has run
 };

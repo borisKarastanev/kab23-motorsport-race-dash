@@ -59,13 +59,11 @@ int DragyProvider::reconnectDelayMs() const
 void DragyProvider::onLinkDown()
 {
     m_framer.clear();
-    m_replyTimer.stop();
-    m_replyBytes.clear();
+    endReply();
     m_batteryTimer.stop();
     m_histogramTimer.stop();
     m_frameCounts.clear();
     m_step = Step::Idle;
-    m_performanceMode = false;
 }
 
 void DragyProvider::onReady()
@@ -92,6 +90,12 @@ void DragyProvider::awaitReply()
 {
     m_replyBytes.clear();
     m_replyTimer.start();
+}
+
+void DragyProvider::endReply()
+{
+    m_replyTimer.stop();
+    m_replyBytes.clear();
 }
 
 void DragyProvider::onNotify(const QByteArray &value)
@@ -129,7 +133,8 @@ bool DragyProvider::tryUnsyncedReply()
 
 void DragyProvider::handleFrame(const UbxFramer::Frame &f)
 {
-    ++m_frameCounts[quint16(f.cls << 8 | f.id)];
+    if (m_histogramTimer.isActive()) // only counted while it is still being reported
+        ++m_frameCounts[quint16(f.cls << 8 | f.id)];
 
     if (f.cls == Ubx::kClsNav && f.id == Ubx::kIdNavPvt) {
         GpsData d;
@@ -138,9 +143,8 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
         return;
     }
 
-    if (f.cls == Ubx::kClsAck) {
-        if (f.id == Ubx::kIdNak)
-            qCWarning(lcRaceBox) << "Dragy: command rejected (ACK-NAK)" << f.payload.toHex(' ');
+    if (f.cls == Ubx::kClsAck && f.id == Ubx::kIdNak) {
+        qCWarning(lcRaceBox) << "Dragy: command rejected (ACK-NAK)" << f.payload.toHex(' ');
         return;
     }
 
@@ -149,8 +153,7 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
 
     const QHash<quint32, quint64> values = Ubx::parseValGet(f.payload);
     if (m_step == Step::Detecting) {
-        m_replyTimer.stop();
-        m_replyBytes.clear();
+        endReply();
         qCInfo(lcRaceBox) << "Dragy: Performance Mode reply" << f.payload.toHex(' ');
         const auto expected = DragyCmd::performanceModeValues();
         bool inMode = true;
@@ -158,8 +161,7 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
             inMode = inMode && values.value(it.key(), ~quint64(0)) == it.value();
         onPerformanceModeKnown(inMode);
     } else if (m_step == Step::ReadingRate && values.contains(DragyCmd::kKeyRateMeas)) {
-        m_replyTimer.stop();
-        m_replyBytes.clear();
+        endReply();
         const quint64 ms = values.value(DragyCmd::kKeyRateMeas);
         applyRate(ms > 0 ? int(1000 / ms) : 0);
     }
@@ -184,17 +186,16 @@ void DragyProvider::onReplyTimeout()
 
 void DragyProvider::onPerformanceModeKnown(bool inPerformanceMode)
 {
-    m_performanceMode = inPerformanceMode;
     if (inPerformanceMode) {
         qCInfo(lcRaceBox) << "Dragy: in Performance Mode";
         m_activationAttempts = 0;
-        configureStream();
+        configureStream(true);
     } else if (m_activationAttempts < kMaxActivations) {
         activatePerformanceMode();
     } else {
         qCWarning(lcRaceBox) << "Dragy: still not in Performance Mode after"
                              << m_activationAttempts << "activations — staying at the default 10 Hz";
-        configureStream();
+        configureStream(false);
     }
 }
 
@@ -212,10 +213,10 @@ void DragyProvider::activatePerformanceMode()
     });
 }
 
-void DragyProvider::configureStream()
+void DragyProvider::configureStream(bool inPerformanceMode)
 {
     // Four-GNSS and the rate switch both need Performance Mode.
-    if (!m_performanceMode) {
+    if (!inPerformanceMode) {
         finishHandshake();
         return;
     }

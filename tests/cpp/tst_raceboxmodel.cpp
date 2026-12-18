@@ -241,8 +241,7 @@ void TestRaceBoxModel::noImuReportsGForceUnavailable()
 {
     RaceBoxModel model;
     // Nothing yet this session: peaks are unavailable, not 0 g.
-    QVERIFY(std::isnan(model.maxLatG()));
-    QVERIFY(std::isnan(model.maxLonG()));
+    QVERIFY(!model.sessionHasImu());
 
     // A Dragy-style sample: no IMU, no battery in-band. Stray G values must be
     // ignored rather than trusted.
@@ -252,7 +251,7 @@ void TestRaceBoxModel::noImuReportsGForceUnavailable()
     model.onData(d);
     QCOMPARE(model.hasImu(), false);
     QCOMPARE(model.gForceX(), 0.0);
-    QVERIFY(std::isnan(model.maxLatG()));
+    QVERIFY(!model.sessionHasImu());
     QCOMPARE(model.batteryKnown(), false);
 
     // An IMU sample makes the session peaks real...
@@ -261,6 +260,7 @@ void TestRaceBoxModel::noImuReportsGForceUnavailable()
     imu.gForceYMg = 400;
     model.onData(imu);
     QCOMPARE(model.hasImu(), true);
+    QVERIFY(model.sessionHasImu());
     QCOMPARE(model.maxLatG(), 1.2);
     QCOMPARE(model.maxLonG(), 0.4);
 
@@ -268,7 +268,8 @@ void TestRaceBoxModel::noImuReportsGForceUnavailable()
     model.onData(d);
     QCOMPARE(model.maxLatG(), 1.2);
     model.resetSessionStats();
-    QVERIFY(std::isnan(model.maxLatG()));
+    QVERIFY(!model.sessionHasImu());
+    QCOMPARE(model.maxLatG(), 0.0);
 }
 
 void TestRaceBoxModel::outOfBandBatteryAndDisconnectClearCapabilities()

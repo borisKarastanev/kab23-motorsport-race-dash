@@ -7,7 +7,6 @@
         <file>qml/SettingsView.qml</file>
         <file>qml/SettingsMenu.qml</file>
         <file>qml/SettingsDetail.qml</file>
-        <file>qml/settings/PlaceholderSetting.qml</file>
         <file>qml/settings/DashboardLayout.qml</file>
         <file>qml/settings/LayoutCard.qml</file>
         <file>qml/settings/PositionPickerModal.qml</file>

@@ -45,11 +45,12 @@ private:
 
     void handleFrame(const UbxFramer::Frame &f);
     void awaitReply();
+    void endReply();
     bool tryUnsyncedReply();
     void onReplyTimeout();
     void onPerformanceModeKnown(bool inPerformanceMode);
     void activatePerformanceMode();
-    void configureStream();
+    void configureStream(bool inPerformanceMode);
     void applyRate(int currentHz);
     void finishHandshake();
     void sendCommand(const QByteArray &frame, const char *what);
@@ -68,7 +69,6 @@ private:
     UbxFramer m_framer;
 
     Step      m_step = Step::Idle;
-    bool      m_performanceMode = false;
     // Survive a reconnect: they span the activate → 45 s → reconnect cycle.
     bool      m_awaitingActivationReboot = false;
     int       m_activationAttempts = 0;

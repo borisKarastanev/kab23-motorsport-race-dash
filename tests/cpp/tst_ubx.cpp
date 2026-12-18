@@ -59,7 +59,7 @@ private slots:
     void framerSplitsConcatenatedFramesAndSkipsGarbage();
     void framerRejectsBadChecksumAndResyncs();
     void framerKeepsSyncByteSplitAcrossNotifies();
-    void encodeRoundTripsAndParseUnsynced();
+    void encodeRoundTripsAndFindUnsynced();
     void findUnsyncedReassemblesSplitInterleavedReply();
 
     void navPvtReadsGroundSpeedAtOffset60();
@@ -156,7 +156,7 @@ void TestUbx::framerKeepsSyncByteSplitAcrossNotifies()
     QCOMPARE(framer.feed(pkt.mid(1)).size(), 1);                              // "62 ..."
 }
 
-void TestUbx::encodeRoundTripsAndParseUnsynced()
+void TestUbx::encodeRoundTripsAndFindUnsynced()
 {
     const QByteArray payload = QByteArray::fromHex("0102030405");
     const QByteArray frame = UbxFramer::encode(0x06, 0x8B, payload);
@@ -169,15 +169,16 @@ void TestUbx::encodeRoundTripsAndParseUnsynced()
 
     // The same frame without its B5 62, as the Dragy doc prints replies.
     UbxFramer::Frame f;
-    QVERIFY(UbxFramer::parseUnsynced(frame.mid(2), f));
+    QCOMPARE(UbxFramer::findUnsynced(frame.mid(2), 0x06, 0x8B, f), 0);
     QCOMPARE(f.cls, quint8(0x06));
     QCOMPARE(f.id, quint8(0x8B));
     QCOMPARE(f.payload, payload);
 
     QByteArray corrupt = frame.mid(2);
     corrupt[5] = char(corrupt[5] ^ 0x10);
-    QVERIFY(!UbxFramer::parseUnsynced(corrupt, f));
-    QVERIFY(!UbxFramer::parseUnsynced(frame.mid(2) + "x", f)); // not exactly one frame
+    QCOMPARE(UbxFramer::findUnsynced(corrupt, 0x06, 0x8B, f), -1);              // bad checksum
+    QCOMPARE(UbxFramer::findUnsynced(frame.mid(2, 8), 0x06, 0x8B, f), -1);      // incomplete
+    QCOMPARE(UbxFramer::findUnsynced(frame.mid(2), 0x06, 0x8A, f), -1);         // other id
 }
 
 void TestUbx::findUnsyncedReassemblesSplitInterleavedReply()
