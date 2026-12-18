@@ -53,14 +53,17 @@ Any toggle change is saved straight away and kept across restarts.
 
 ## Dragy connection sequence (`DragyProvider`)
 
-1. Subscribe to `fd02`, read the battery from `fd04`.
+1. Subscribe to `fd02` (plus, for diagnostics, any other notifiable
+   characteristic of 0xFD00), read the battery from `fd04`.
 2. Write the Performance Mode check (CFG-VALGET) to `fd01` and wait up to 2 s.
-3. Not in Performance Mode: write the activation, wait 0.5 s, disconnect,
-   wait 45 s, reconnect, and check again. After 2 failed attempts the dash
-   carries on at the default 10 Hz.
-4. Write Four-GNSS (needed on every connection).
-5. Read the measurement rate and set `[Dragy] RateHz` (10/20/25, default 25)
-   if it differs.
+   The reply is logged only: the Dragy did not answer it on the bench.
+3. Write Four-GNSS (needed on every connection) and set `[Dragy] RateHz`
+   (10/20/25, default 25).
+4. Wait 1.5 s, then count NAV-PVT for 5 s. At ≥ 80 % of the target rate the
+   handshake is done.
+5. Below that: write the Performance Mode activation, wait 0.5 s, disconnect,
+   wait 45 s, reconnect, and start again. After 2 activations the dash
+   carries on at the rate the device gives.
 
 NAV-PVT samples are forwarded throughout. GPS works at 10 Hz while steps 2–5
 run.
@@ -88,18 +91,20 @@ for 3 s on start.
 journalctl -u bmw-e46-dash -f | grep dash.racebox
 ```
 
-1. Switch Settings → Integrations → DRAGY on. Expect: `Found DRGLT…`,
-   `Notifications enabled — MTU n`.
-2. Expect `Dragy: Performance Mode reply …` (or `no Performance Mode reply`),
-   then on first use the activation, a 45 s gap and a reconnect.
-3. Expect `Four-GNSS`, `rate read`, `rate … Hz → setting 25 Hz` (or `already
-   25 Hz`), then `Dragy: streaming`. `command accepted (ACK-ACK) for 06/8a`
-   lines confirm the device took a configuration command; `ACK-NAK` or
-   `GATT error` lines mean it did not.
-4. `Dragy UBX frames last 30 s: 01/07:750 …` confirms NAV-PVT at about 25 Hz.
-   Other class/IDs listed there are messages the device also sends; they are
-   ignored. If `01/07` is missing, the device streams something else and the
-   decoder needs extending.
+1. Switch Settings → Integrations → DRAGY on. Expect: `Found DRGLT…`, a
+   `services:` line, one `characteristic …` line per characteristic of
+   0xFD00, `Notifications enabled — MTU n`, and `also subscribing to …` for
+   any other notifiable characteristic (the doc lists only 4 of 5).
+2. `Dragy → Performance Mode detect <hex>`, then either `Performance Mode
+   reply …` or `no Performance Mode reply within 2 s`. Informational only:
+   the first bench run never got a reply on fd02.
+3. `Four-GNSS`, `rate set 25 Hz`, then after ~6.5 s `NAV-PVT at <x> Hz`.
+   At ≥ 20 Hz: `target 25 Hz reached`, `streaming`. Below: activation, a 45 s
+   gap, a reconnect and another measurement (at most 2 activations per run).
+   `ACK-ACK for 06/8a` lines confirm a configuration command was taken.
+4. Diagnostics to send back when something is off: `Dragy fd02 raw:` (3 s
+   after each command), `Dragy notify on …` (other characteristics),
+   `unhandled UBX …`, `ACK-NAK`, `GATT error`.
 5. Status bar: `DRAGY`, satellites, battery %. Settings → Time → SYNC FROM
    GPS works.
 6. Switch back to RACEBOX; it reconnects with no restart.

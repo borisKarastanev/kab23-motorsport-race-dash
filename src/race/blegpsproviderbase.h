@@ -46,6 +46,13 @@ protected:
     virtual void onLinkDown() {}
     // Delay before rescanning after a disconnect. kTeardownSettleMs by default.
     virtual int  reconnectDelayMs() const { return kTeardownSettleMs; }
+    // Diagnostics: when true, once the link is ready every other characteristic
+    // of serviceUuid() that can notify or indicate is subscribed too, and its
+    // bytes arrive in onOtherNotify(). For devices whose doc may not say where
+    // every reply comes out.
+    virtual bool subscribeAllNotifiable() const { return false; }
+    virtual void onOtherNotify(const QBluetoothUuid &uuid, const QByteArray &value)
+    { Q_UNUSED(uuid) Q_UNUSED(value) }
 
     // Writes to a characteristic of serviceUuid() as a single write (see the
     // .cpp for why commands are never split). Uses write-with-response when the characteristic
@@ -79,6 +86,8 @@ private:
     // normal disconnect → rescan path, so it can never sit "connected" with
     // no data.
     void dropLink(const char *reason);
+    void logServiceLayout() const;
+    void subscribeOtherNotifiable();
 
     // BlueZ needs this long to tear a connection down before a device can be
     // reconnected cleanly: an immediate reconnect reuses stale D-Bus GATT

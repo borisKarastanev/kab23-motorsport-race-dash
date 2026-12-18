@@ -4,6 +4,7 @@
 #include "src/core/logging.h"
 #include <QBluetoothLocalDevice>
 #include <QElapsedTimer>
+#include <QStringList>
 
 namespace {
 // When any BLE GPS link was last torn down, process-wide: the BlueZ settle
@@ -202,6 +203,11 @@ void BleGpsProviderBase::onAllServicesDiscovered()
         return;
     }
 
+    QStringList services;
+    for (const QBluetoothUuid &u : m_ctrl->services())
+        services << u.toString(QUuid::WithoutBraces);
+    qCInfo(lcRaceBox).noquote() << deviceLabel() << "services:" << services.join(' ');
+
     m_service = m_ctrl->createServiceObject(serviceUuid(), this);
     connect(m_service, &QLowEnergyService::stateChanged,
             this, &BleGpsProviderBase::onServiceStateChanged);
@@ -230,6 +236,7 @@ void BleGpsProviderBase::onServiceStateChanged(QLowEnergyService::ServiceState s
 {
     if (state != QLowEnergyService::RemoteServiceDiscovered)
         return;
+    logServiceLayout();
 
     const QLowEnergyCharacteristic notifyChar = m_service->characteristic(notifyCharUuid());
     if (!notifyChar.isValid()) {
@@ -258,7 +265,47 @@ void BleGpsProviderBase::onDescriptorWritten(const QLowEnergyDescriptor &d, cons
     qCInfo(lcRaceBox) << "Notifications enabled — MTU" << (m_ctrl ? m_ctrl->mtu() : 0);
     m_setupTimer.stop();
     m_ready = true;
+    if (subscribeAllNotifiable())
+        subscribeOtherNotifiable();
     onReady();
+}
+
+void BleGpsProviderBase::logServiceLayout() const
+{
+    for (const QLowEnergyCharacteristic &c : m_service->characteristics()) {
+        const auto p = c.properties();
+        QStringList props;
+        if (p & QLowEnergyCharacteristic::Read)            props << "read";
+        if (p & QLowEnergyCharacteristic::Write)           props << "write";
+        if (p & QLowEnergyCharacteristic::WriteNoResponse) props << "write-no-rsp";
+        if (p & QLowEnergyCharacteristic::Notify)          props << "notify";
+        if (p & QLowEnergyCharacteristic::Indicate)        props << "indicate";
+        qCInfo(lcRaceBox).noquote() << "  characteristic" << c.uuid().toString(QUuid::WithoutBraces)
+                                    << props.join(',') << "descriptors:" << c.descriptors().size();
+    }
+}
+
+void BleGpsProviderBase::subscribeOtherNotifiable()
+{
+    for (const QLowEnergyCharacteristic &c : m_service->characteristics()) {
+        if (c.uuid() == notifyCharUuid())
+            continue;
+        const bool notify   = c.properties() & QLowEnergyCharacteristic::Notify;
+        const bool indicate = c.properties() & QLowEnergyCharacteristic::Indicate;
+        if (!notify && !indicate)
+            continue;
+        const QLowEnergyDescriptor cccd = c.descriptor(
+            QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+        if (!cccd.isValid()) {
+            qCInfo(lcRaceBox) << "  no CCCD on" << c.uuid() << "— cannot subscribe";
+            continue;
+        }
+        qCInfo(lcRaceBox).noquote() << "  also subscribing to"
+                                    << c.uuid().toString(QUuid::WithoutBraces)
+                                    << (notify ? "(notify)" : "(indicate)");
+        // Failures after m_ready are only logged (see the GATT error handler).
+        m_service->writeDescriptor(cccd, QByteArray::fromHex(notify ? "0100" : "0200"));
+    }
 }
 
 void BleGpsProviderBase::onCharacteristicChanged(const QLowEnergyCharacteristic &c,
@@ -266,6 +313,8 @@ void BleGpsProviderBase::onCharacteristicChanged(const QLowEnergyCharacteristic 
 {
     if (c.uuid() == notifyCharUuid())
         onNotify(value);
+    else
+        onOtherNotify(c.uuid(), value);
 }
 
 void BleGpsProviderBase::onCharacteristicReadDone(const QLowEnergyCharacteristic &c,
