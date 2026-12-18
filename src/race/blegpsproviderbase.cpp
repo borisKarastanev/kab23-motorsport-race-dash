@@ -1,0 +1,267 @@
+#ifdef HAVE_BLUETOOTH
+
+#include "src/race/blegpsproviderbase.h"
+#include "src/core/logging.h"
+#include <QBluetoothLocalDevice>
+
+BleGpsProviderBase::BleGpsProviderBase(QObject *parent)
+    : IGpsProvider(parent)
+{
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, &BleGpsProviderBase::startScan);
+}
+
+BleGpsProviderBase::~BleGpsProviderBase()
+{
+    // No virtual calls here: the subclass part is already gone. The scanner,
+    // controller and service are children and are deleted with us; only make
+    // sure none of them calls back into a half-destroyed object first.
+    m_running = false;
+    m_retryTimer.stop();
+    if (m_scanner) { m_scanner->disconnect(this); m_scanner->stop(); }
+    if (m_service) m_service->disconnect(this);
+    if (m_ctrl)    { m_ctrl->disconnect(this); m_ctrl->disconnectFromDevice(); }
+}
+
+void BleGpsProviderBase::start()
+{
+    if (m_running)
+        return;
+    m_running = true;
+
+    QBluetoothLocalDevice localDevice;
+    if (localDevice.isValid() &&
+        localDevice.hostMode() == QBluetoothLocalDevice::HostPoweredOff)
+        localDevice.setHostMode(QBluetoothLocalDevice::HostConnectable);
+
+    if (!m_scanner) {
+        m_scanner = new QBluetoothDeviceDiscoveryAgent(this);
+        m_scanner->setLowEnergyDiscoveryTimeout(10000);
+        connect(m_scanner, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered,
+                this, &BleGpsProviderBase::onDeviceDiscovered);
+        connect(m_scanner, &QBluetoothDeviceDiscoveryAgent::finished,
+                this, &BleGpsProviderBase::onScanFinished);
+        connect(m_scanner, &QBluetoothDeviceDiscoveryAgent::errorOccurred,
+                this, &BleGpsProviderBase::onScanError);
+    }
+    qCInfo(lcRaceBox) << "Scanning for" << deviceLabel();
+    startScan();
+}
+
+void BleGpsProviderBase::stop()
+{
+    if (!m_running)
+        return;
+    m_running = false;
+    m_retryTimer.stop();
+    if (m_scanner)
+        m_scanner->stop();
+    const bool wasConnected = m_ctrl != nullptr;
+    teardownLink();
+    if (wasConnected)
+        emit connectionStateChanged(false);
+    qCInfo(lcRaceBox) << deviceLabel() << "integration stopped";
+}
+
+void BleGpsProviderBase::teardownLink()
+{
+    m_ready = false;
+    onLinkDown();
+    if (m_service) {
+        m_service->disconnect(this);
+        m_service->deleteLater();
+        m_service = nullptr;
+    }
+    if (m_ctrl) {
+        // Disconnect our slots first: a teardown must not re-enter
+        // onDisconnected() and schedule a rescan.
+        m_ctrl->disconnect(this);
+        m_ctrl->disconnectFromDevice();
+        m_ctrl->deleteLater();
+        m_ctrl = nullptr;
+    }
+}
+
+void BleGpsProviderBase::scheduleScan(int delayMs)
+{
+    // One timer; if a retry is already pending keep the longer delay, so an
+    // error's back-off isn't cut short by a concurrent finished(). Whether a
+    // scan is still wanted is decided when it fires, in startScan().
+    // remainingTime() is -1 when idle.
+    if (!m_running)
+        return;
+    m_retryTimer.start(qMax(delayMs, m_retryTimer.remainingTime()));
+}
+
+void BleGpsProviderBase::startScan()
+{
+    if (!m_running || m_ctrl || !m_scanner || m_scanner->isActive())
+        return;
+    m_scanner->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+}
+
+void BleGpsProviderBase::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
+{
+    if (!m_running || m_ctrl || !matches(info))
+        return;
+    qCInfo(lcRaceBox) << "Found" << info.name() << "— connecting";
+    m_scanner->stop();
+    connectToDevice(info);
+}
+
+void BleGpsProviderBase::onScanFinished()
+{
+    scheduleScan(2000);
+}
+
+void BleGpsProviderBase::onScanError(QBluetoothDeviceDiscoveryAgent::Error err)
+{
+    // Adapter may not be ready at boot (race with bluetoothd startup) — retry after delay
+    qCWarning(lcRaceBox) << "Scan error" << err << "— retrying in 5 s";
+    scheduleScan(5000);
+}
+
+void BleGpsProviderBase::connectToDevice(const QBluetoothDeviceInfo &info)
+{
+    m_ctrl = QLowEnergyController::createCentral(info, this);
+    connect(m_ctrl, &QLowEnergyController::connected,
+            this, &BleGpsProviderBase::onConnected);
+    connect(m_ctrl, &QLowEnergyController::disconnected,
+            this, &BleGpsProviderBase::onDisconnected);
+    connect(m_ctrl, &QLowEnergyController::discoveryFinished,
+            this, &BleGpsProviderBase::onAllServicesDiscovered);
+    // A connect attempt that fails outright never emits disconnected(), which
+    // would leave m_ctrl set and block every future scan. Treat it as one.
+    connect(m_ctrl, &QLowEnergyController::errorOccurred, this,
+            [this](QLowEnergyController::Error e) {
+                qCWarning(lcRaceBox) << deviceLabel() << "controller error" << e;
+                if (m_ctrl && m_ctrl->state() == QLowEnergyController::UnconnectedState)
+                    onDisconnected();
+            });
+    m_ctrl->connectToDevice();
+}
+
+void BleGpsProviderBase::onConnected()
+{
+    qCInfo(lcRaceBox) << "Connected — discovering services";
+    emit connectionStateChanged(true);
+    m_ctrl->discoverServices();
+}
+
+void BleGpsProviderBase::onDisconnected()
+{
+    const int delay = reconnectDelayMs();
+    qCInfo(lcRaceBox) << "Disconnected — reconnecting in" << delay / 1000 << "s";
+    teardownLink();
+    emit connectionStateChanged(false);
+    scheduleScan(delay);
+}
+
+void BleGpsProviderBase::onAllServicesDiscovered()
+{
+    if (!m_ctrl->services().contains(serviceUuid())) {
+        qCWarning(lcRaceBox) << "Service" << serviceUuid() << "not found on device — disconnecting";
+        m_ctrl->disconnectFromDevice();
+        return;
+    }
+
+    m_service = m_ctrl->createServiceObject(serviceUuid(), this);
+    connect(m_service, &QLowEnergyService::stateChanged,
+            this, &BleGpsProviderBase::onServiceStateChanged);
+    connect(m_service, &QLowEnergyService::characteristicChanged,
+            this, &BleGpsProviderBase::onCharacteristicChanged);
+    connect(m_service, &QLowEnergyService::characteristicRead,
+            this, &BleGpsProviderBase::onCharacteristicReadDone);
+    connect(m_service, &QLowEnergyService::descriptorWritten,
+            this, &BleGpsProviderBase::onDescriptorWritten);
+    connect(m_service, &QLowEnergyService::errorOccurred, this,
+            [this](QLowEnergyService::ServiceError e) {
+                qCWarning(lcRaceBox) << deviceLabel() << "GATT error" << e;
+            });
+    // SkipValueDiscovery: finds characteristics and descriptors without reading
+    // their values — fewer BLE round-trips, faster than full discovery.
+    m_service->discoverDetails(QLowEnergyService::DiscoveryMode::SkipValueDiscovery);
+}
+
+void BleGpsProviderBase::onServiceStateChanged(QLowEnergyService::ServiceState state)
+{
+    if (state != QLowEnergyService::RemoteServiceDiscovered)
+        return;
+
+    const QLowEnergyCharacteristic notifyChar = m_service->characteristic(notifyCharUuid());
+    if (!notifyChar.isValid()) {
+        qCWarning(lcRaceBox) << "Notify characteristic" << notifyCharUuid() << "not found";
+        return;
+    }
+
+    const QLowEnergyDescriptor cccd = notifyChar.descriptor(
+        QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+    if (!cccd.isValid()) {
+        qCWarning(lcRaceBox) << "CCCD not found — notifications unavailable";
+        return;
+    }
+
+    m_service->writeDescriptor(cccd, QByteArray::fromHex("0100"));
+}
+
+void BleGpsProviderBase::onDescriptorWritten(const QLowEnergyDescriptor &d, const QByteArray &value)
+{
+    if (m_ready
+        || d.type() != QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration
+        || value != QByteArray::fromHex("0100"))
+        return;
+    qCInfo(lcRaceBox) << "Notifications enabled — MTU" << (m_ctrl ? m_ctrl->mtu() : 0);
+    m_ready = true;
+    onReady();
+}
+
+void BleGpsProviderBase::onCharacteristicChanged(const QLowEnergyCharacteristic &c,
+                                                  const QByteArray &value)
+{
+    if (c.uuid() == notifyCharUuid())
+        onNotify(value);
+}
+
+void BleGpsProviderBase::onCharacteristicReadDone(const QLowEnergyCharacteristic &c,
+                                                   const QByteArray &value)
+{
+    onCharacteristicRead(c.uuid(), value);
+}
+
+bool BleGpsProviderBase::writeCharacteristic(const QBluetoothUuid &charUuid, const QByteArray &data)
+{
+    if (!m_ready || !m_service || !m_ctrl)
+        return false;
+    const QLowEnergyCharacteristic ch = m_service->characteristic(charUuid);
+    if (!ch.isValid()) {
+        qCWarning(lcRaceBox) << "Write characteristic" << charUuid << "not found";
+        return false;
+    }
+    const auto mode = (ch.properties() & QLowEnergyCharacteristic::Write)
+        ? QLowEnergyService::WriteWithResponse
+        : QLowEnergyService::WriteWithoutResponse;
+    // ATT write payload = MTU - 3 (opcode + handle). 23 is the BLE default MTU.
+    const int chunk = qMax(20, (m_ctrl->mtu() > 0 ? m_ctrl->mtu() : 23) - 3);
+    for (int i = 0; i < data.size(); i += chunk)
+        m_service->writeCharacteristic(ch, data.mid(i, chunk), mode);
+    return true;
+}
+
+bool BleGpsProviderBase::readCharacteristic(const QBluetoothUuid &charUuid)
+{
+    if (!m_ready || !m_service)
+        return false;
+    const QLowEnergyCharacteristic ch = m_service->characteristic(charUuid);
+    if (!ch.isValid())
+        return false;
+    m_service->readCharacteristic(ch);
+    return true;
+}
+
+void BleGpsProviderBase::disconnectDevice()
+{
+    if (m_ctrl)
+        m_ctrl->disconnectFromDevice();
+}
+
+#endif // HAVE_BLUETOOTH

@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDateTime>
+#include <cmath>
 
 namespace {
 // Max speed (km/h) at which a session may be saved — must be stationary/crawling
@@ -153,8 +154,12 @@ void SessionModel::saveCurrentSession()
     record["topSpeedKmh"]   = m_topSpeedKmh;
     record["maxOilC"]       = m_maxOilC;
     record["maxCoolantC"]   = m_maxCoolantC;
-    record["maxLatG"]       = m_raceBoxModel->maxLatG();
-    record["maxLonG"]       = m_raceBoxModel->maxLonG();
+    // NaN = no IMU sample this session (Dragy): leave the keys out, which
+    // SessionSummary already renders as "--". JSON has no NaN anyway.
+    if (!std::isnan(m_raceBoxModel->maxLatG())) {
+        record["maxLatG"]   = m_raceBoxModel->maxLatG();
+        record["maxLonG"]   = m_raceBoxModel->maxLonG();
+    }
     record["trackId"]       = m_trackModel->activeTrackId();
     record["trackName"]     = m_trackModel->activeTrackName();
     record["optimalLapMs"]  = optimal ? optimal->lapMs : 0;

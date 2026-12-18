@@ -210,7 +210,22 @@ void writeDefaultConfig(const QString &path)
         "[RaceBox]\n"
         "\n"
         "# BLE device name prefix — must match the start of the RaceBox Mini device name\n"
-        "DeviceName = RaceBox Mini\n";
+        "DeviceName = RaceBox Mini\n"
+        "\n"
+        "[Gps]\n"
+        "\n"
+        "# Active GPS integration: racebox, dragy or none. Normally set from\n"
+        "# Settings -> Integrations.\n"
+        "Integration = racebox\n"
+        "\n"
+        "[Dragy]\n"
+        "\n"
+        "# BLE device name prefix of the Dragy (DRGLT = Dragy Lite / Pro BLE).\n"
+        "DeviceName = DRGLT\n"
+        "# GPS update rate the dash configures on connect: 10, 20 or 25 Hz.\n"
+        "# Above 10 Hz the first connection switches the Dragy into Performance\n"
+        "# Mode, which costs a one-time 45 s reconnect.\n"
+        "RateHz = 25\n";
     // Finish lines (global + per-track) are owned by TrackModel and persisted
     // in tracks-user.json — not configured here.
 }
@@ -302,6 +317,21 @@ void DashConfig::load()
     m_raceBoxDeviceName  = s.value("DeviceName", m_raceBoxDeviceName).toString();
     s.endGroup();
 
+    s.beginGroup("Gps");
+    {
+        const QString id = s.value("Integration", m_gpsIntegration).toString().trimmed().toLower();
+        if (id == "racebox" || id == "dragy" || id == "none")
+            m_gpsIntegration = id;
+        else
+            qWarning() << "dashboard.conf: unknown [Gps] Integration" << id << "— using" << m_gpsIntegration;
+    }
+    s.endGroup();
+
+    s.beginGroup("Dragy");
+    m_dragyDeviceName = s.value("DeviceName", m_dragyDeviceName).toString();
+    m_dragyRateHz     = s.value("RateHz",     m_dragyRateHz).toInt();
+    s.endGroup();
+
     // Defensive normalization: a hand-edited config, or a migration from the
     // old 3-column scheme, can still land two visible entities on the same
     // cell. resolveLoadedCollisions() (not assignFreeCellIfOccupied() per
@@ -372,6 +402,15 @@ void DashConfig::persist()
 
     s.beginGroup("RaceBox");
     writeIfMissing("DeviceName", m_raceBoxDeviceName);
+    s.endGroup();
+
+    s.beginGroup("Gps");
+    s.setValue("Integration", m_gpsIntegration);
+    s.endGroup();
+
+    s.beginGroup("Dragy");
+    writeIfMissing("DeviceName", m_dragyDeviceName);
+    writeIfMissing("RateHz",     m_dragyRateHz);
     s.endGroup();
 
     s.sync();
@@ -499,6 +538,15 @@ void DashConfig::setFuelTankCapacityLiters(double v)
         m_fuelLowWarningLiters = m_fuelTankCapacityLiters - 1.0;
         emit fuelLowWarningLitersChanged();
     }
+    schedulePersist();
+}
+
+void DashConfig::setGpsIntegration(const QString &id)
+{
+    if (id != "racebox" && id != "dragy" && id != "none") return;
+    if (id == m_gpsIntegration) return;
+    m_gpsIntegration = id;
+    emit gpsIntegrationChanged();
     schedulePersist();
 }
 

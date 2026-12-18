@@ -347,10 +347,44 @@ void RaceBoxModel::onConnectionStateChanged(bool connected)
         m_haveHeadingAnchor = false; // nor anchor a bearing across the gap
         m_dirty |= kDirtyFix;
         setSpeedKmh(0);              // don't leave a moving-speed reading latched across a dropout
+        // Capabilities belong to the device that just left; the next one
+        // (possibly a different integration) reports its own.
+        if (m_hasImu) {
+            m_hasImu = false;
+            m_gForceX = m_gForceY = m_gForceZ = 0.0;
+            m_dirty |= kDirtyImu | kDirtyGForce;
+        }
+        if (m_batteryKnown) {
+            m_batteryKnown = false;
+            m_dirty |= kDirtyBattery;
+        }
     }
 }
 
-void RaceBoxModel::onData(const RaceBoxData &d)
+void RaceBoxModel::onBatteryChanged(int percent, bool charging)
+{
+    applyBattery(percent, charging);
+}
+
+void RaceBoxModel::applyBattery(int percent, bool charging)
+{
+    percent = std::clamp(percent, 0, 100);
+    if (!m_batteryKnown)              { m_batteryKnown    = true;     m_dirty |= kDirtyBattery; }
+    if (m_batteryPercent  != percent)  { m_batteryPercent  = percent;  m_dirty |= kDirtyBattery; }
+    if (m_batteryCharging != charging) { m_batteryCharging = charging; m_dirty |= kDirtyCharging; }
+}
+
+double RaceBoxModel::maxLatG() const
+{
+    return m_sessionHasImu ? m_maxLatG : std::numeric_limits<double>::quiet_NaN();
+}
+
+double RaceBoxModel::maxLonG() const
+{
+    return m_sessionHasImu ? m_maxLonG : std::numeric_limits<double>::quiet_NaN();
+}
+
+void RaceBoxModel::onData(const GpsData &d)
 {
     const bool fix = (d.fixStatus >= 2) && (d.fixFlags & 0x01);
     if (m_hasFix != fix) {
@@ -379,20 +413,30 @@ void RaceBoxModel::onData(const RaceBoxData &d)
     // m_gpsUtc is exactly what gpsTimeValid() reports.
     m_gpsUtc = (fix && (d.gnssValidFlags & 0x04) && candidate.isValid()) ? candidate : QDateTime();
 
-    const double gx = d.gForceXMg / 1000.0;
-    const double gy = d.gForceYMg / 1000.0;
-    const double gz = d.gForceZMg / 1000.0;
-    if (m_gForceX != gx || m_gForceY != gy || m_gForceZ != gz) {
-        m_gForceX = gx; m_gForceY = gy; m_gForceZ = gz;
+    if (m_hasImu != d.hasImu) {
+        m_hasImu = d.hasImu;
+        m_dirty |= kDirtyImu;
+    }
+    if (d.hasImu) {
+        const double gx = d.gForceXMg / 1000.0;
+        const double gy = d.gForceYMg / 1000.0;
+        const double gz = d.gForceZMg / 1000.0;
+        if (m_gForceX != gx || m_gForceY != gy || m_gForceZ != gz) {
+            m_gForceX = gx; m_gForceY = gy; m_gForceZ = gz;
+            m_dirty |= kDirtyGForce;
+        }
+        m_maxLatG = std::max(m_maxLatG, std::fabs(gx));
+        m_maxLonG = std::max(m_maxLonG, std::fabs(gy));
+        m_sessionHasImu = true;
+    } else if (m_gForceX != 0.0 || m_gForceY != 0.0 || m_gForceZ != 0.0) {
+        // No IMU: G is unavailable. Read as 0 (consumers check hasImu), and
+        // never fold into the session peaks.
+        m_gForceX = m_gForceY = m_gForceZ = 0.0;
         m_dirty |= kDirtyGForce;
     }
-    m_maxLatG = std::max(m_maxLatG, std::fabs(gx));
-    m_maxLonG = std::max(m_maxLonG, std::fabs(gy));
 
-    const int  batt     = d.batteryRaw & 0x7F;
-    const bool charging = (d.batteryRaw & 0x80) != 0;
-    if (m_batteryPercent  != batt)     { m_batteryPercent  = batt;     m_dirty |= kDirtyBattery; }
-    if (m_batteryCharging != charging) { m_batteryCharging = charging; m_dirty |= kDirtyCharging; }
+    if (d.batteryPercent >= 0)
+        applyBattery(d.batteryPercent, d.batteryCharging);
 
     int kmhInt = static_cast<int>(d.speedMmS / kMmSPerKmh);
     if (kmhInt < kStationarySpeedKmh) kmhInt = 0; // floor GPS jitter to a steady 0 while parked
@@ -611,6 +655,7 @@ void RaceBoxModel::resetSessionStats()
 {
     m_maxLatG = 0.0;
     m_maxLonG = 0.0;
+    m_sessionHasImu = false;
 }
 
 void RaceBoxModel::resetLapCounters()
@@ -653,7 +698,8 @@ void RaceBoxModel::emitNotifications()
     if (dirty & kDirtyLastLap)    emit lastLapMsChanged();
     if (dirty & kDirtyBestLap)    emit bestLapMsChanged();
     if (dirty & kDirtyGForce)     { emit gForceXChanged(); emit gForceYChanged(); emit gForceZChanged(); }
-    if (dirty & kDirtyBattery)    emit batteryPercentChanged();
+    if (dirty & kDirtyImu)        emit hasImuChanged();
+    if (dirty & kDirtyBattery)    { emit batteryKnownChanged(); emit batteryPercentChanged(); }
     if (dirty & kDirtyCharging)   emit batteryChargingChanged();
     if (dirty & kDirtyFinishLine) emit finishLineSetChanged();
 

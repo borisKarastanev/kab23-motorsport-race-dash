@@ -15,9 +15,11 @@ Rectangle {
         anchors.rightMargin: 10
         spacing: 16
 
-        // RaceBox connection
+        // GPS integration connection (RaceBox / Dragy). Hidden, with the fix
+        // and battery chips, when Settings → Integrations has none switched on.
         Row {
             spacing: 5
+            visible: gpsIntegrations.active !== ""
             Rectangle {
                 width: 8; height: 8
                 radius: 4
@@ -31,8 +33,10 @@ Rectangle {
                 }
             }
             Text {
-                text: raceBoxModel.connected ? "RACEBOX" : "SCANNING..."
-                color: raceBoxModel.connected ? "#448844" : "#886600"
+                text: gpsIntegrations.statusText !== "" ? gpsIntegrations.statusText
+                    : raceBoxModel.connected ? gpsIntegrations.activeName
+                    : "SCANNING..."
+                color: raceBoxModel.connected && gpsIntegrations.statusText === "" ? "#448844" : "#886600"
                 font.pixelSize: 11
                 font.letterSpacing: 1
                 font.family: "monospace"
@@ -43,6 +47,7 @@ Rectangle {
         // GPS fix + satellites
         Row {
             spacing: 4
+            visible: gpsIntegrations.active !== ""
             Text {
                 text: "\u{1F6F0}"   // 🛰
                 font.pixelSize: 12
@@ -61,10 +66,11 @@ Rectangle {
             }
         }
 
-        // Battery
+        // Battery — only once the device has reported it (the Dragy answers a
+        // periodic read; the RaceBox sends it in every packet).
         Row {
             spacing: 4
-            visible: raceBoxModel.connected
+            visible: raceBoxModel.connected && raceBoxModel.batteryKnown
             Text {
                 text: raceBoxModel.batteryCharging ? "⚡" : "\u{1F50B}"
                 font.pixelSize: 12

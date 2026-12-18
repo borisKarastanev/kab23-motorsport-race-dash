@@ -19,7 +19,7 @@ Item {
     Component { id: compNetwork;        NetworkMenu {} }
     Component { id: compNetworkWifi;    WifiDetail {} }
     Component { id: compNetworkWired;   WiredDetail {} }
-    Component { id: compIntegrations;   PlaceholderSetting { title: "INTEGRATIONS" } }
+    Component { id: compIntegrations;   IntegrationsView {} }
     Component { id: compSessions;         SessionGroupsList {} }
     Component { id: compSessionTrackList; SessionsList {} }
     Component { id: compSessionSummary;   SessionSummary {} }

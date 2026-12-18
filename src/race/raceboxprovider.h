@@ -2,53 +2,29 @@
 
 #ifdef HAVE_BLUETOOTH
 
-#include "src/race/iraceprovider.h"
-#include <QBluetoothDeviceDiscoveryAgent>
-#include <QBluetoothDeviceInfo>
-#include <QBluetoothLocalDevice>
-#include <QLowEnergyController>
-#include <QLowEnergyService>
-#include <QTimer>
+#include "src/race/blegpsproviderbase.h"
+#include "src/race/ubxframer.h"
 
-class RaceBoxProvider : public IRaceBoxProvider {
+// RaceBox Mini / Mini S / Micro (RaceBox BLE Protocol rev 9): Nordic UART
+// service, UBX 0xFF/0x01 data packets pushed at up to 25 Hz as soon as TX
+// notifications are on. Read-only — nothing is ever written to the device.
+class RaceBoxProvider : public BleGpsProviderBase {
     Q_OBJECT
 public:
     explicit RaceBoxProvider(const QString &deviceNamePrefix = "RaceBox Mini",
                              QObject *parent = nullptr);
 
-    void start() override;
-    void stop()  override;
-
-private slots:
-    void onDeviceDiscovered(const QBluetoothDeviceInfo &info);
-    void onScanFinished();
-    void onScanError(QBluetoothDeviceDiscoveryAgent::Error error);
-    void onConnected();
-    void onDisconnected();
-    void onAllServicesDiscovered();   // fires when controller finishes enumerating all services
-    void onServiceStateChanged(QLowEnergyService::ServiceState state);
-    void onCharacteristicChanged(const QLowEnergyCharacteristic &c,
-                                 const QByteArray &value);
+protected:
+    QString        deviceLabel() const override { return m_deviceNamePrefix; }
+    bool           matches(const QBluetoothDeviceInfo &info) const override;
+    QBluetoothUuid serviceUuid() const override;
+    QBluetoothUuid notifyCharUuid() const override;
+    void           onNotify(const QByteArray &value) override;
+    void           onLinkDown() override { m_framer.clear(); }
 
 private:
-    void connectToDevice(const QBluetoothDeviceInfo &info);
-    void scheduleScan(int delayMs);
-    void startScan();
-    void tryParsePacket();
-
-    QString                         m_deviceNamePrefix;
-    QBluetoothDeviceDiscoveryAgent *m_scanner  = nullptr;
-    QLowEnergyController           *m_ctrl     = nullptr;
-    QLowEnergyService              *m_service  = nullptr;
-    QByteArray                      m_buffer;
-    // The single pending scan restart. Every retry path (scan finished, scan
-    // error, disconnect) goes through scheduleScan(), so retries can never
-    // stack into parallel chains however many of those signals fire.
-    QTimer                          m_retryTimer;
-
-    // Nordic UART over BLE
-    static const QBluetoothUuid kUartServiceUuid;
-    static const QBluetoothUuid kTxCharUuid;
+    QString   m_deviceNamePrefix;
+    UbxFramer m_framer;
 };
 
 #endif // HAVE_BLUETOOTH
