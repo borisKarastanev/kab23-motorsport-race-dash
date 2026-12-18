@@ -70,8 +70,52 @@ Any toggle change is saved straight away and kept across restarts.
 Bench findings so far (Dragy Pro, firmware in the `device info:` log line):
 no reply, ACK or NAK to any documented command on any characteristic; the
 receiver stays at 10 Hz (NAV-PVT iTOW steps of 100 ms). `fd04` notifies
-`00 <battery %> <mV, BE16> …`. The undocumented `fd05` sends 16-byte records
-that look like accelerometer + gyro data (≈ 4096 LSB/g at rest) — not used yet.
+`00 <battery %> <mV, BE16> …`.
+
+Bluetooth capture (btmon) confirmed our side: ATT MTU 247, each command one
+ATT Write Request to fd01 (handle 0x001F) with the documented bytes, each
+acknowledged by a Write Response; no Prepare/Execute writes. Setting 25 Hz in
+the official Dragy app does not carry over to a later connection from the
+dash (still 10 Hz). Support has been asked (firmware, prerequisites, rate
+persistence, fd05).
+
+GATT layout of 0xFD00 seen on the device: fd01 read/write, fd02 notify, fd03
+read/write, fd04 read/write/notify, fd05 read/write/notify, fd11 read/write.
+Device Information (0x180A) exposes only the manufacturer name ("Dragy").
+
+### fd05: undocumented IMU stream (bench tilt test 2026-12-18)
+
+The doc marks fd05 "Reserved", but it is a 3-axis accelerometer + 3-axis
+gyro. Not used by the dash yet — follow-up planned after the Dragy PR merges.
+
+- Notifications carry 1–4 records of 16 bytes:
+  `CC CC CC E1 AX AX AY AY AZ AZ GX GX GY GY GZ GZ` — 3-byte counter (+12 per
+  record, restarts at 0 when the device boots), constant `E1`, then six
+  big-endian int16.
+- Accelerometer: **4096 counts per g**. Tilt test (total ≈ 1.0 g in every
+  pose, sign flips when inverted):
+
+  | Pose | ax | ay | az |
+  |---|---|---|---|
+  | Flat, top up | 0.13 | −0.02 | +1.01 |
+  | Upside down | 0.00 | −0.02 | −0.99 |
+  | On one edge | −0.02 | −1.01 | −0.03 |
+  | On the opposite edge | 0.00 | +0.98 | 0.12 |
+
+  X read −0.98 g in an earlier session (another resting position). X has a
+  bias of ≈ 0.06 g (0.13 top up vs 0.00 inverted).
+- Gyro: at rest ≈ (49, −55, −91) counts (constant bias); a flat spin moves
+  only gz (to ≈ −5600), so Z is the vertical axis. Units not yet known.
+- Rate ≈ 14 records/s.
+- The first record after boot reads `1F FA` on all accel axes (start-up
+  value, not motion).
+- Decoder used: `btmon -w` capture → `btmon -r … > file` → a script that
+  takes handle 0x002D records and averages per second.
+
+Open before using it for G-force: mounting orientation (which axis is
+forward/lateral in the car — config + zeroing at standstill), bias removal,
+validation on the car against the RaceBox or GPS-derived acceleration, and
+whether Dragy considers the format stable.
 
 NAV-PVT samples are forwarded throughout. GPS works at 10 Hz while steps 2–5
 run.
