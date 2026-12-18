@@ -8,7 +8,7 @@
 
 #include "src/race/trackmodel.h"
 #include "src/race/raceboxmodel.h"
-#include "src/race/raceboxdata.h"
+#include "src/race/gpsdata.h"
 #include "src/core/apppaths.h"
 
 namespace {
@@ -52,12 +52,12 @@ QStringList idsOf(const QVariantList &tracks)
     return ids;
 }
 
-// Feeds a 3D-fix RaceBoxData sample at (lat, lon) travelling at speedKmh, so
+// Feeds a 3D-fix GpsData sample at (lat, lon) travelling at speedKmh, so
 // RaceBoxModel::lastLat/lastLon and the speed TrackModel gates the auto-detect
 // scan on are both driven the same way a real fix would.
 void feedFix(RaceBoxModel &raceBox, double lat, double lon, double speedKmh)
 {
-    RaceBoxData d{};
+    GpsData d{};
     d.fixStatus = 3;
     d.fixFlags  = 0x01;
     d.numSvs    = 8;

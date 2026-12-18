@@ -61,6 +61,9 @@ private slots:
     void fuelHandEditedTableIsParsedOrRejected();
     void fuelFileOnlyKeysSurviveRuntimeSaves();
     void fuelFileOnlyKeysAreAddedWhenMissing();
+
+    void gpsIntegrationDefaultsToRaceBox();
+    void gpsIntegrationNonePersistsAndUnknownIsRejected();
 };
 
 void TestDashConfig::init()
@@ -425,6 +428,57 @@ void TestDashConfig::fuelFileOnlyKeysAreAddedWhenMissing()
     QVERIFY(s.contains("Fuel/TablePullup"));
     QVERIFY(s.contains("Fuel/PullupOhms"));
     QVERIFY(s.contains("Fuel/DampingSec"));
+}
+
+void TestDashConfig::gpsIntegrationDefaultsToRaceBox()
+{
+    // Fresh install and pre-Dragy configs alike keep the RaceBox running.
+    {
+        DashConfig cfg;
+        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("racebox"));
+        QCOMPARE(cfg.dragyDeviceName(), QStringLiteral("DRGLT"));
+        QCOMPARE(cfg.dragyRateHz(), 25);
+    }
+
+    QFile::remove(configPath());
+    QFile f(configPath());
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write("SchemaVersion=2\n[RaceBox]\nDeviceName=RaceBox Mini\n");
+    f.close();
+    DashConfig legacy;
+    QCOMPARE(legacy.gpsIntegration(), QStringLiteral("racebox"));
+}
+
+void TestDashConfig::gpsIntegrationNonePersistsAndUnknownIsRejected()
+{
+    {
+        DashConfig cfg;
+        QSignalSpy spy(&cfg, &DashConfig::gpsIntegrationChanged);
+        cfg.setGpsIntegration("bogus");          // ignored
+        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("racebox"));
+        QCOMPARE(spy.count(), 0);
+        cfg.setGpsIntegration("none");
+        QCOMPARE(spy.count(), 1);
+    } // dtor flushes the pending persist
+
+    {
+        // "none" is written literally, so it reads back as none — not as a
+        // missing key that would fall back to the RaceBox default.
+        QSettings s(configPath(), QSettings::IniFormat);
+        QCOMPARE(s.value("Gps/Integration").toString(), QStringLiteral("none"));
+        QVERIFY(s.contains("Dragy/DeviceName"));
+        QVERIFY(s.contains("Dragy/RateHz"));
+    }
+    DashConfig reloaded;
+    QCOMPARE(reloaded.gpsIntegration(), QStringLiteral("none"));
+
+    {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue("Gps/Integration", "Dragy ");  // hand-edited: trimmed, case-folded
+        s.sync();
+    }
+    DashConfig edited;
+    QCOMPARE(edited.gpsIntegration(), QStringLiteral("dragy"));
 }
 
 QTEST_GUILESS_MAIN(TestDashConfig)

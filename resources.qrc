@@ -36,6 +36,7 @@
         <file>qml/settings/TextButton.qml</file>
         <file>qml/settings/StatRow.qml</file>
         <file>qml/settings/ToggleRow.qml</file>
+        <file>qml/settings/IntegrationsView.qml</file>
         <file>qml/settings/CloudUplinkDetail.qml</file>
         <file>qml/settings/TextEntryModal.qml</file>
         <file>qml/settings/TimeZoneDetail.qml</file>

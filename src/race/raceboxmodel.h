@@ -1,6 +1,6 @@
 #pragma once
 
-#include "src/race/raceboxdata.h"
+#include "src/race/gpsdata.h"
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -62,6 +62,12 @@ public:
     Q_PROPERTY(double  gForceX        READ gForceX        NOTIFY gForceXChanged)
     Q_PROPERTY(double  gForceY        READ gForceY        NOTIFY gForceYChanged)
     Q_PROPERTY(double  gForceZ        READ gForceZ        NOTIFY gForceZChanged)
+    // Whether the connected device has an IMU (RaceBox yes, Dragy no). False:
+    // gForceX/Y/Z read 0 and mean "unavailable", not "level and still".
+    Q_PROPERTY(bool    hasImu          READ hasImu          NOTIFY hasImuChanged)
+    // Whether the connected device has reported its battery level yet. The
+    // RaceBox sends it in every packet; the Dragy only answers a periodic read.
+    Q_PROPERTY(bool    batteryKnown    READ batteryKnown    NOTIFY batteryKnownChanged)
     Q_PROPERTY(int     batteryPercent  READ batteryPercent  NOTIFY batteryPercentChanged)
     Q_PROPERTY(bool    batteryCharging READ batteryCharging NOTIFY batteryChargingChanged)
     Q_PROPERTY(bool    finishLineSet   READ finishLineSet   NOTIFY finishLineSetChanged)
@@ -86,6 +92,8 @@ public:
     double gForceX()        const { return m_gForceX; }
     double gForceY()        const { return m_gForceY; }
     double gForceZ()        const { return m_gForceZ; }
+    bool   hasImu()          const { return m_hasImu; }
+    bool   batteryKnown()    const { return m_batteryKnown; }
     int    batteryPercent()  const { return m_batteryPercent; }
     bool   batteryCharging() const { return m_batteryCharging; }
     bool   finishLineSet()   const { return m_finishLineSet; }
@@ -141,8 +149,10 @@ public:
     // Peak absolute g-force over the current session, read by SessionModel at
     // save time. Accumulated from every sample in onData(), not the throttled
     // gForceX/Y properties, so brief peaks between notify ticks aren't missed.
-    double maxLatG() const { return m_maxLatG; }
-    double maxLonG() const { return m_maxLonG; }
+    // NaN when no IMU sample arrived this session (e.g. a Dragy-only session):
+    // "unavailable", which callers must not record as a real 0 g.
+    double maxLatG() const;
+    double maxLonG() const;
 
     // Zeroes the session g-force peaks. Called directly by SessionModel at save
     // time alongside its own accumulator resets, so every session-peak stat is
@@ -151,8 +161,10 @@ public:
     void resetSessionStats();
 
 public slots:
-    void onData(const RaceBoxData &data);
+    void onData(const GpsData &data);
     void onConnectionStateChanged(bool connected);
+    // Battery reported out of band by the provider (IGpsProvider::batteryChanged).
+    void onBatteryChanged(int percent, bool charging);
     // Callable from QML — sets current GPS position as the finish line
     Q_INVOKABLE void learnFinishLineHere();
     // Callable from QML — clears the finish line and resets all lap data
@@ -175,6 +187,8 @@ signals:
     void gForceXChanged();
     void gForceYChanged();
     void gForceZChanged();
+    void hasImuChanged();
+    void batteryKnownChanged();
     void batteryPercentChanged();
     void batteryChargingChanged();
     void finishLineSetChanged();
@@ -204,6 +218,7 @@ private slots:
 
 private:
     void setSpeedKmh(int kmh);
+    void applyBattery(int percent, bool charging);
 
     // A GPS sample recorded during a lap: position plus elapsed time since the
     // lap's start crossing. Declared up here (rather than beside
@@ -351,6 +366,9 @@ private:
     // Session peak absolute g-force, zeroed by resetSessionStats() at save time.
     double m_maxLatG        = 0.0;
     double m_maxLonG        = 0.0;
+    bool   m_sessionHasImu  = false; // any IMU sample since resetSessionStats()
+    bool   m_hasImu         = false;
+    bool   m_batteryKnown   = false;
     int    m_batteryPercent  = 0;
     bool   m_batteryCharging = false;
 
@@ -370,6 +388,7 @@ private:
     static constexpr quint16 kDirtyBattery     = 0x100;
     static constexpr quint16 kDirtyFinishLine  = 0x200;
     static constexpr quint16 kDirtyCharging    = 0x400;
+    static constexpr quint16 kDirtyImu         = 0x800;
     quint16 m_dirty = 0;
 
     // Last lapTimerState() emitted — recomputed each notify tick; a transition

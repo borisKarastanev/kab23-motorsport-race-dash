@@ -66,11 +66,17 @@ add_executable(bmw-e46-dash
     src/analog/analogmodel.cpp
     src/analog/mockanalogprovider.cpp
     src/analog/arduinoanalogprovider.cpp
-    src/race/raceboxdata.h
-    src/race/iraceprovider.h
+    src/race/gpsdata.h
+    src/race/igpsprovider.h
     src/race/raceboxmodel.cpp
     src/race/mockraceboxprovider.cpp
     src/race/raceboxprovider.cpp
+    src/race/ubxframer.cpp
+    src/race/ubxdecode.cpp
+    src/race/dragycommands.h
+    src/race/blegpsproviderbase.cpp
+    src/race/dragyprovider.cpp
+    src/race/gpsintegrationmanager.cpp
     src/race/optimallap.cpp
     src/race/sessionmodel.cpp
     src/race/trackmodel.cpp
@@ -117,9 +123,9 @@ target_link_libraries(bmw-e46-dash
 if(Qt6Bluetooth_FOUND)
     target_compile_definitions(bmw-e46-dash PRIVATE HAVE_BLUETOOTH)
     target_link_libraries(bmw-e46-dash Qt6::Bluetooth)
-    message(STATUS "Qt6 Bluetooth found — RaceBoxProvider enabled")
+    message(STATUS "Qt6 Bluetooth found — RaceBox and Dragy BLE providers enabled")
 else()
-    message(STATUS "Qt6 Bluetooth not found — only MockRaceBoxProvider available")
+    message(STATUS "Qt6 Bluetooth not found — only the mock GPS providers are available")
 endif()
 
 # Off by default so install.sh's plain `cmake ..` (no extra flags) never builds

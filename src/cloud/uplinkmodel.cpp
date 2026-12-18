@@ -392,9 +392,13 @@ QByteArray UplinkModel::buildFrame() const
         // value, so this stays consistent with what the driver sees on screen.
         frame["lat"]   = m_raceBox->lastLat();
         frame["lon"]   = m_raceBox->lastLon();
-        frame["gx"]    = m_raceBox->gForceX();
-        frame["gy"]    = m_raceBox->gForceY();
-        frame["gz"]    = m_raceBox->gForceZ();
+        // No IMU on the connected GPS (Dragy): null, not 0. The keys stay (the
+        // wire contract lists them); the cloud DTO takes them as optional and
+        // the live view renders null as a dash.
+        const bool imu = m_raceBox->hasImu();
+        frame["gx"]    = imu ? QJsonValue(m_raceBox->gForceX()) : QJsonValue(QJsonValue::Null);
+        frame["gy"]    = imu ? QJsonValue(m_raceBox->gForceY()) : QJsonValue(QJsonValue::Null);
+        frame["gz"]    = imu ? QJsonValue(m_raceBox->gForceZ()) : QJsonValue(QJsonValue::Null);
         frame["lap"]   = m_raceBox->lapNumber();
         frame["lapMs"] = m_raceBox->currentLapMs();
         frame["fix"]   = m_raceBox->hasFix() ? 3 : 0;

@@ -91,6 +91,17 @@ class DashConfig : public QObject {
     // --- RaceBox BLE ---------------------------------------------------------
     Q_PROPERTY(QString raceBoxDeviceName  READ raceBoxDeviceName  CONSTANT)
 
+    // --- GPS integration -----------------------------------------------------
+    // Which GPS integration runs: "racebox", "dragy" or "none". Set from
+    // Settings → Integrations (through GpsIntegrationManager). "none" is stored
+    // literally — an empty value would read back as missing and silently
+    // re-enable the RaceBox default.
+    Q_PROPERTY(QString gpsIntegration READ gpsIntegration WRITE setGpsIntegration NOTIFY gpsIntegrationChanged)
+
+    // --- Dragy BLE -----------------------------------------------------------
+    Q_PROPERTY(QString dragyDeviceName READ dragyDeviceName CONSTANT)
+    Q_PROPERTY(int     dragyRateHz     READ dragyRateHz     CONSTANT)
+
 public:
     explicit DashConfig(QObject *parent = nullptr);
     ~DashConfig() override;
@@ -154,6 +165,12 @@ public:
 
     QString raceBoxDeviceName()  const { return m_raceBoxDeviceName; }
 
+    QString gpsIntegration()     const { return m_gpsIntegration; }
+    // Ignores anything but "racebox" / "dragy" / "none".
+    void    setGpsIntegration(const QString &id);
+    QString dragyDeviceName()    const { return m_dragyDeviceName; }
+    int     dragyRateHz()        const { return m_dragyRateHz; }
+
     // Moves `entity` to `pos`. If another visible entity already occupies
     // `pos`, it is swapped into entity's old cell — cells are never blocked,
     // and stored positions stay collision-free by construction.
@@ -186,6 +203,7 @@ signals:
     void fuelLowWarningLitersChanged();
     void fuelTankCapacityLitersChanged();
     void fuelClusterConnectedChanged();
+    void gpsIntegrationChanged();
     void analogInputsInUseChanged();
 
     void coolantWarningTempChanged();
@@ -264,6 +282,9 @@ private:
     double  m_oilDangerTemp      = 135.0;
 
     QString m_raceBoxDeviceName = "RaceBox Mini";
+    QString m_gpsIntegration    = "racebox";
+    QString m_dragyDeviceName   = "DRGLT";
+    int     m_dragyRateHz       = 25;
 
     int     m_layoutRevision = 0;
 
