@@ -61,7 +61,16 @@ QString GpsIntegrationManager::activeName() const
 void GpsIntegrationManager::start()
 {
     const QString stored = m_config->gpsIntegration();
-    switchTo(isKnown(stored) ? stored : QString());
+    if (isKnown(stored)) {
+        switchTo(stored);
+        return;
+    }
+    // "none", or an id that is unknown here (hand-edited, retired): start no
+    // GPS and store that explicitly. switchTo("") can't do it — nothing is
+    // active yet, so it is already a no-op.
+    if (stored != QLatin1String(kStoredNone))
+        qCWarning(lcRaceBox) << "Unknown GPS integration" << stored << "in config — none started";
+    m_config->setGpsIntegration(QString::fromLatin1(kStoredNone));
 }
 
 void GpsIntegrationManager::setEnabled(const QString &id, bool on)
