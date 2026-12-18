@@ -47,8 +47,8 @@ protected:
     // Delay before rescanning after a disconnect. kTeardownSettleMs by default.
     virtual int  reconnectDelayMs() const { return kTeardownSettleMs; }
 
-    // Writes to a characteristic of serviceUuid(), split into chunks that fit
-    // the negotiated ATT MTU. Uses write-with-response when the characteristic
+    // Writes to a characteristic of serviceUuid() as a single write (see the
+    // .cpp for why commands are never split). Uses write-with-response when the characteristic
     // supports it. Returns false when the link or characteristic is missing.
     bool writeCharacteristic(const QBluetoothUuid &charUuid, const QByteArray &data);
     // Reads a characteristic of serviceUuid(); the value arrives in
