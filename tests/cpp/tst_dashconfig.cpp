@@ -62,8 +62,9 @@ private slots:
     void fuelFileOnlyKeysSurviveRuntimeSaves();
     void fuelFileOnlyKeysAreAddedWhenMissing();
 
-    void gpsIntegrationDefaultsToRaceBox();
-    void gpsIntegrationNonePersistsAndUnknownIsRejected();
+    void gpsIntegrationNewDeviceStartsWithNone();
+    void gpsIntegrationExistingConfigKeepsRaceBox();
+    void gpsIntegrationChangesPersistAndUnknownIsRejected();
 };
 
 void TestDashConfig::init()
@@ -430,37 +431,55 @@ void TestDashConfig::fuelFileOnlyKeysAreAddedWhenMissing()
     QVERIFY(s.contains("Fuel/DampingSec"));
 }
 
-void TestDashConfig::gpsIntegrationDefaultsToRaceBox()
+void TestDashConfig::gpsIntegrationNewDeviceStartsWithNone()
 {
-    // Fresh install and pre-Dragy configs alike keep the RaceBox running.
+    // Brand-new device: no dashboard.conf at all → both toggles off.
     {
         DashConfig cfg;
-        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("racebox"));
+        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("none"));
         QCOMPARE(cfg.dragyDeviceName(), QStringLiteral("DRGLT"));
         QCOMPARE(cfg.dragyRateHz(), 25);
     }
+    // ...and it stays none across restarts until something is switched on.
+    {
+        DashConfig again;
+        QCOMPARE(again.gpsIntegration(), QStringLiteral("none"));
+    }
+}
 
-    QFile::remove(configPath());
+void TestDashConfig::gpsIntegrationExistingConfigKeepsRaceBox()
+{
+    // A car upgraded from before GPS integrations were switchable has a config
+    // with no [Gps] key: it must keep running the RaceBox it always ran.
     QFile f(configPath());
     QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
     f.write("SchemaVersion=2\n[RaceBox]\nDeviceName=RaceBox Mini\n");
     f.close();
-    DashConfig legacy;
-    QCOMPARE(legacy.gpsIntegration(), QStringLiteral("racebox"));
+    {
+        DashConfig legacy;
+        QCOMPARE(legacy.gpsIntegration(), QStringLiteral("racebox"));
+        legacy.setLimiterRpm(7000); // any save writes the fallback out explicitly
+    }
+    QSettings s(configPath(), QSettings::IniFormat);
+    QCOMPARE(s.value("Gps/Integration").toString(), QStringLiteral("racebox"));
 }
 
-void TestDashConfig::gpsIntegrationNonePersistsAndUnknownIsRejected()
+void TestDashConfig::gpsIntegrationChangesPersistAndUnknownIsRejected()
 {
     {
-        DashConfig cfg;
+        DashConfig cfg;                           // new device → none
         QSignalSpy spy(&cfg, &DashConfig::gpsIntegrationChanged);
-        cfg.setGpsIntegration("bogus");          // ignored
-        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("racebox"));
+        cfg.setGpsIntegration("bogus");           // ignored
+        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("none"));
         QCOMPARE(spy.count(), 0);
-        cfg.setGpsIntegration("none");
+        cfg.setGpsIntegration("dragy");
         QCOMPARE(spy.count(), 1);
     } // dtor flushes the pending persist
-
+    {
+        DashConfig reloaded;
+        QCOMPARE(reloaded.gpsIntegration(), QStringLiteral("dragy"));
+        reloaded.setGpsIntegration("none");       // both off again, by choice
+    }
     {
         // "none" is written literally, so it reads back as none — not as a
         // missing key that would fall back to the RaceBox default.
@@ -469,8 +488,8 @@ void TestDashConfig::gpsIntegrationNonePersistsAndUnknownIsRejected()
         QVERIFY(s.contains("Dragy/DeviceName"));
         QVERIFY(s.contains("Dragy/RateHz"));
     }
-    DashConfig reloaded;
-    QCOMPARE(reloaded.gpsIntegration(), QStringLiteral("none"));
+    DashConfig off;
+    QCOMPARE(off.gpsIntegration(), QStringLiteral("none"));
 
     {
         QSettings s(configPath(), QSettings::IniFormat);

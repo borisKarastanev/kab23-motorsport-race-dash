@@ -25,7 +25,15 @@ public:
     int stops  = 0;
 };
 
+// Most tests start from a device that already runs the RaceBox; pass "" to
+// keep a brand-new device's default (none).
 struct Rig {
+    explicit Rig(const QString &stored = QStringLiteral("racebox"))
+    {
+        if (!stored.isEmpty())
+            config.setGpsIntegration(stored);
+    }
+
     DashConfig   config;
     RaceBoxModel model;
     QStringList  created;              // ids, in creation order
@@ -77,21 +85,25 @@ void TestGpsIntegrationManager::listsOneRowPerIntegration()
 void TestGpsIntegrationManager::startRunsTheStoredIntegration()
 {
     {
-        Rig rig;                            // fresh config → racebox
+        Rig rig;                            // stored racebox
         rig.manager.start();
         QCOMPARE(rig.created, QStringList{"racebox"});
         QCOMPARE(rig.last->starts, 1);
         QCOMPARE(rig.manager.active(), QStringLiteral("racebox"));
         QCOMPARE(rig.manager.activeName(), QStringLiteral("RACEBOX"));
     }
+    QFile::remove(AppPaths::dataFile("dashboard.conf"));
     {
-        Rig rig;
-        rig.config.setGpsIntegration("none");
+        Rig rig{QString()};                 // brand-new device → both off
         rig.manager.start();
         QVERIFY(rig.created.isEmpty());
         QCOMPARE(rig.manager.active(), QString());
         QCOMPARE(rig.manager.activeName(), QString());
         QVERIFY(!rig.manager.provider());
+
+        // The first toggle is what makes a choice persistent.
+        rig.manager.setEnabled("dragy", true);
+        QCOMPARE(rig.config.gpsIntegration(), QStringLiteral("dragy"));
     }
 }
 
