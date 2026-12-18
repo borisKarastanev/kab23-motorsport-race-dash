@@ -44,6 +44,8 @@ private:
     enum class Step { Idle, Detecting, Activating, ReadingRate, Streaming };
 
     void handleFrame(const UbxFramer::Frame &f);
+    void awaitReply();
+    bool tryUnsyncedReply();
     void onReplyTimeout();
     void onPerformanceModeKnown(bool inPerformanceMode);
     void activatePerformanceMode();
@@ -72,6 +74,12 @@ private:
     int       m_activationAttempts = 0;
 
     QTimer    m_replyTimer;
+    // Raw notify bytes received while a CFG-VALGET reply is awaited. The doc
+    // prints replies without the B5 62 sync, which UbxFramer can't see; if the
+    // device really sends them that way they are found here instead — even
+    // split across several notifications at a small MTU.
+    QByteArray m_replyBytes;
+    static constexpr int kMaxReplyBytes = 2048;
     QTimer    m_batteryTimer;
     QTimer    m_histogramTimer;
     int       m_histogramReportsLeft = 0;

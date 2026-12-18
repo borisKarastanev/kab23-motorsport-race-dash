@@ -17,6 +17,12 @@ public:
     virtual void start() = 0;
     virtual void stop()  = 0;
 
+    // How long the platform needs after this provider's stop() before another
+    // provider may start (GpsIntegrationManager waits this out on a switch).
+    // A BLE link is torn down asynchronously by BlueZ; reconnecting straight
+    // away hits its stale GATT objects. 0 for providers with nothing to settle.
+    virtual int restartCooldownMs() const { return 0; }
+
 signals:
     void dataReady(const GpsData &data);
     void connectionStateChanged(bool connected);

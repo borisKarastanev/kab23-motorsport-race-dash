@@ -56,6 +56,7 @@ private slots:
     void framerRejectsBadChecksumAndResyncs();
     void framerKeepsSyncByteSplitAcrossNotifies();
     void encodeRoundTripsAndParseUnsynced();
+    void findUnsyncedReassemblesSplitInterleavedReply();
 
     void navPvtReadsGroundSpeedAtOffset60();
     void navPvtInvalidLlhClearsFix();
@@ -173,6 +174,33 @@ void TestUbx::encodeRoundTripsAndParseUnsynced()
     corrupt[5] = char(corrupt[5] ^ 0x10);
     QVERIFY(!UbxFramer::parseUnsynced(corrupt, f));
     QVERIFY(!UbxFramer::parseUnsynced(frame.mid(2) + "x", f)); // not exactly one frame
+}
+
+void TestUbx::findUnsyncedReassemblesSplitInterleavedReply()
+{
+    // The Dragy doc's Performance Mode reply exactly as printed (no B5 62),
+    // sitting in the stream between NAV-PVT frames, and delivered in 20-byte
+    // notifications at the default MTU. (The device's UART output keeps each
+    // message contiguous; other traffic only lands between messages.) Nothing
+    // is found until the reply's last byte is in; then it parses to the doc's
+    // values.
+    const QByteArray reply = QByteArray::fromHex(
+        "068B2400010400000100A44000B0710B0300A44000B0710B"
+        "0500A44000B0710B0A00A44000D8B8057681");
+    const QByteArray nav = UbxFramer::encode(Ubx::kClsNav, Ubx::kIdNavPvt, navPvtPayload());
+    const QByteArray stream = nav + reply + nav;
+    const int replyEnd = nav.size() + reply.size();
+
+    QByteArray seen;
+    UbxFramer::Frame f;
+    for (int i = 0; i < stream.size(); i += 20) {
+        seen += stream.mid(i, 20);
+        const bool complete = seen.size() >= replyEnd;
+        QCOMPARE(UbxFramer::findUnsynced(seen, Ubx::kClsCfg, Ubx::kIdValGet, f), complete ? nav.size() : -1);
+    }
+    QCOMPARE(f.cls, Ubx::kClsCfg);
+    QCOMPARE(f.id, Ubx::kIdValGet);
+    QCOMPARE(Ubx::parseValGet(f.payload), DragyCmd::performanceModeValues());
 }
 
 void TestUbx::navPvtReadsGroundSpeedAtOffset60()

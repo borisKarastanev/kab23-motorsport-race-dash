@@ -60,6 +60,7 @@ void DragyProvider::onLinkDown()
 {
     m_framer.clear();
     m_replyTimer.stop();
+    m_replyBytes.clear();
     m_batteryTimer.stop();
     m_histogramTimer.stop();
     m_frameCounts.clear();
@@ -76,8 +77,8 @@ void DragyProvider::onReady()
 
     m_awaitingActivationReboot = false;
     m_step = Step::Detecting;
+    awaitReply();
     sendCommand(DragyCmd::detectPerformanceMode(), "Performance Mode detect");
-    m_replyTimer.start();
 }
 
 void DragyProvider::sendCommand(const QByteArray &frame, const char *what)
@@ -87,21 +88,43 @@ void DragyProvider::sendCommand(const QByteArray &frame, const char *what)
         qCWarning(lcRaceBox) << "Dragy: could not write" << what;
 }
 
+void DragyProvider::awaitReply()
+{
+    m_replyBytes.clear();
+    m_replyTimer.start();
+}
+
 void DragyProvider::onNotify(const QByteArray &value)
 {
-    // The doc prints the device's replies without the B5 62 sync. Real frames
-    // almost certainly carry it, but a reply that arrives without it must not
-    // stall the handshake: accept a lone unsynced frame while one is awaited.
-    if (m_replyTimer.isActive() && !value.startsWith("\xB5\x62")) {
-        UbxFramer::Frame f;
-        if (UbxFramer::parseUnsynced(value, f)) {
-            qCInfo(lcRaceBox) << "Dragy: reply without UBX sync bytes" << value.toHex(' ');
-            handleFrame(f);
-            return;
-        }
+    if (m_replyTimer.isActive()) {
+        m_replyBytes.append(value);
+        if (m_replyBytes.size() > kMaxReplyBytes)
+            m_replyBytes.remove(0, m_replyBytes.size() - kMaxReplyBytes);
     }
+
+    // Normal path: properly synced UBX frames. A matched reply stops the timer
+    // (and clears m_replyBytes) inside handleFrame().
     for (const UbxFramer::Frame &f : m_framer.feed(value))
         handleFrame(f);
+
+    // Still waiting: the reply may be arriving without B5 62, possibly in
+    // pieces, interleaved with the NAV-PVT stream.
+    if (m_replyTimer.isActive())
+        tryUnsyncedReply();
+}
+
+bool DragyProvider::tryUnsyncedReply()
+{
+    // A CFG-VALGET reply (06 8B …) anywhere in what has arrived, complete and
+    // checksum-valid.
+    UbxFramer::Frame f;
+    const int at = UbxFramer::findUnsynced(m_replyBytes, Ubx::kClsCfg, Ubx::kIdValGet, f);
+    if (at < 0)
+        return false;
+    qCInfo(lcRaceBox) << "Dragy: reply without UBX sync bytes"
+                      << m_replyBytes.mid(at, 6 + f.payload.size()).toHex(' ');
+    handleFrame(f);
+    return true;
 }
 
 void DragyProvider::handleFrame(const UbxFramer::Frame &f)
@@ -127,6 +150,7 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
     const QHash<quint32, quint64> values = Ubx::parseValGet(f.payload);
     if (m_step == Step::Detecting) {
         m_replyTimer.stop();
+        m_replyBytes.clear();
         qCInfo(lcRaceBox) << "Dragy: Performance Mode reply" << f.payload.toHex(' ');
         const auto expected = DragyCmd::performanceModeValues();
         bool inMode = true;
@@ -135,6 +159,7 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
         onPerformanceModeKnown(inMode);
     } else if (m_step == Step::ReadingRate && values.contains(DragyCmd::kKeyRateMeas)) {
         m_replyTimer.stop();
+        m_replyBytes.clear();
         const quint64 ms = values.value(DragyCmd::kKeyRateMeas);
         applyRate(ms > 0 ? int(1000 / ms) : 0);
     }
@@ -196,8 +221,8 @@ void DragyProvider::configureStream()
     }
     sendCommand(DragyCmd::fourGnss(), "Four-GNSS");
     m_step = Step::ReadingRate;
+    awaitReply();
     sendCommand(DragyCmd::readRate(), "rate read");
-    m_replyTimer.start();
 }
 
 void DragyProvider::applyRate(int currentHz)

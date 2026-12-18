@@ -28,6 +28,7 @@ public:
 
     void start() override;
     void stop()  override;
+    int  restartCooldownMs() const override { return kTeardownSettleMs; }
 
 protected:
     virtual QString        deviceLabel() const = 0;   // for logs, e.g. "RaceBox Mini"
@@ -56,8 +57,9 @@ protected:
     // Reads a characteristic of serviceUuid(); the value arrives in
     // onCharacteristicRead().
     bool readCharacteristic(const QBluetoothUuid &charUuid);
-    // Drops the current link; the usual reconnect path follows.
-    void disconnectDevice();
+    // Drops the current link now (no waiting for BlueZ to report it); the usual
+    // reconnect path follows after reconnectDelayMs().
+    void disconnectDevice() { dropLink("requested by integration"); }
     bool isLinkReady() const { return m_ready; }
 
 private slots:
@@ -77,6 +79,17 @@ private:
     void scheduleScan(int delayMs);
     void startScan();
     void teardownLink();
+    // Abandons a link that can't be used (setup failed or stalled) through the
+    // normal disconnect → rescan path, so it can never sit "connected" with
+    // no data.
+    void dropLink(const char *reason);
+
+    // BlueZ needs this long to tear a connection down before the same device
+    // can be reconnected cleanly.
+    static constexpr int kTeardownSettleMs = 5000;
+    // Connected → notifications enabled must finish within this, or the link
+    // is dropped and retried.
+    static constexpr int kSetupTimeoutMs   = 15000;
 
     bool                            m_running = false;
     bool                            m_ready   = false;
@@ -87,6 +100,7 @@ private:
     // error, disconnect) goes through scheduleScan(), so retries can never
     // stack into parallel chains however many of those signals fire.
     QTimer                          m_retryTimer;
+    QTimer                          m_setupTimer;
 };
 
 #endif // HAVE_BLUETOOTH

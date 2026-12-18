@@ -40,6 +40,13 @@ public:
     // checksum. Returns false if the bytes are not exactly one such frame.
     static bool parseUnsynced(const QByteArray &bytes, Frame &out);
 
+    // Searches arbitrary bytes (e.g. several notifications run together, with
+    // other traffic in between) for one complete sync-less frame of the given
+    // class/id whose length and checksum line up. Returns its start offset, or
+    // -1 if none is complete yet. A chance cls/id pair inside unrelated data
+    // fails the checksum and is skipped.
+    static int findUnsynced(const QByteArray &bytes, quint8 cls, quint8 id, Frame &out);
+
 private:
     static void checksum(const char *data, int len, quint8 &ckA, quint8 &ckB);
 

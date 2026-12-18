@@ -81,6 +81,20 @@ QByteArray UbxFramer::encode(quint8 cls, quint8 id, const QByteArray &payload)
     return out;
 }
 
+int UbxFramer::findUnsynced(const QByteArray &b, quint8 cls, quint8 id, Frame &out)
+{
+    for (int i = 0; i + 6 <= b.size(); ++i) {
+        if (static_cast<quint8>(b[i]) != cls || static_cast<quint8>(b[i + 1]) != id)
+            continue;
+        const int len = static_cast<quint8>(b[i + 2]) | (static_cast<quint8>(b[i + 3]) << 8);
+        if (len > kMaxPayload || i + 6 + len > b.size())
+            continue; // not a frame, or not all of it here yet
+        if (parseUnsynced(b.mid(i, 6 + len), out))
+            return i;
+    }
+    return -1;
+}
+
 bool UbxFramer::parseUnsynced(const QByteArray &bytes, Frame &out)
 {
     // class(1) id(1) len(2) payload ck(2)
