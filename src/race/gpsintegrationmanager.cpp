@@ -20,6 +20,8 @@ GpsIntegrationManager::GpsIntegrationManager(DashConfig *config, RaceBoxModel *m
     , m_model(model)
     , m_factory(std::move(factory))
 {
+    m_startTimer.setSingleShot(true);
+    connect(&m_startTimer, &QTimer::timeout, this, &GpsIntegrationManager::startProvider);
 }
 
 GpsIntegrationManager::~GpsIntegrationManager()
@@ -79,12 +81,21 @@ void GpsIntegrationManager::switchTo(const QString &id)
     if (id == m_active && (m_provider || id.isEmpty()))
         return;
 
+    m_startTimer.stop(); // a deferred start for the outgoing choice is void now
     if (m_provider) {
         qCInfo(lcRaceBox) << "Stopping GPS integration" << m_active;
         // Detach first so the provider's own teardown signals can't reach the
         // model, then stop and destroy it.
         m_provider->disconnect();
         m_provider->stop();
+        // Only a provider that actually ran has a link to settle. One switched
+        // away while still waiting out its cooldown leaves the clock running
+        // from the provider before it.
+        if (m_providerStarted) {
+            m_cooldownMs = m_provider->restartCooldownMs();
+            m_sinceStop.start();
+        }
+        m_providerStarted = false;
         m_provider.reset();
 
         // Reset the model as if the old device had dropped. Queued, like every
@@ -126,7 +137,21 @@ void GpsIntegrationManager::switchTo(const QString &id)
     connect(m_provider.get(), &IGpsProvider::statusTextChanged,
             this, &GpsIntegrationManager::setStatusText);
 
-    qCInfo(lcRaceBox) << "Starting GPS integration" << id;
+    const qint64 left = m_sinceStop.isValid() ? m_cooldownMs - m_sinceStop.elapsed() : 0;
+    if (left > 0) {
+        qCInfo(lcRaceBox) << "Starting GPS integration" << id << "in" << left << "ms (link teardown)";
+        m_startTimer.start(int(left));
+        return;
+    }
+    startProvider();
+}
+
+void GpsIntegrationManager::startProvider()
+{
+    if (!m_provider)
+        return;
+    qCInfo(lcRaceBox) << "Starting GPS integration" << m_active;
+    m_providerStarted = true;
     m_provider->start();
 }
 

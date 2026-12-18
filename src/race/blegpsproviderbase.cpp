@@ -9,6 +9,10 @@ BleGpsProviderBase::BleGpsProviderBase(QObject *parent)
 {
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &BleGpsProviderBase::startScan);
+    m_setupTimer.setSingleShot(true);
+    m_setupTimer.setInterval(kSetupTimeoutMs);
+    connect(&m_setupTimer, &QTimer::timeout, this,
+            [this] { dropLink("setup did not finish in time"); });
 }
 
 BleGpsProviderBase::~BleGpsProviderBase()
@@ -18,6 +22,7 @@ BleGpsProviderBase::~BleGpsProviderBase()
     // sure none of them calls back into a half-destroyed object first.
     m_running = false;
     m_retryTimer.stop();
+    m_setupTimer.stop();
     if (m_scanner) { m_scanner->disconnect(this); m_scanner->stop(); }
     if (m_service) m_service->disconnect(this);
     if (m_ctrl)    { m_ctrl->disconnect(this); m_ctrl->disconnectFromDevice(); }
@@ -66,6 +71,7 @@ void BleGpsProviderBase::stop()
 void BleGpsProviderBase::teardownLink()
 {
     m_ready = false;
+    m_setupTimer.stop();
     onLinkDown();
     if (m_service) {
         m_service->disconnect(this);
@@ -145,6 +151,7 @@ void BleGpsProviderBase::onConnected()
 {
     qCInfo(lcRaceBox) << "Connected — discovering services";
     emit connectionStateChanged(true);
+    m_setupTimer.start();
     m_ctrl->discoverServices();
 }
 
@@ -157,11 +164,19 @@ void BleGpsProviderBase::onDisconnected()
     scheduleScan(delay);
 }
 
+void BleGpsProviderBase::dropLink(const char *reason)
+{
+    if (!m_ctrl)
+        return;
+    qCWarning(lcRaceBox) << deviceLabel() << "dropping link:" << reason;
+    onDisconnected();
+}
+
 void BleGpsProviderBase::onAllServicesDiscovered()
 {
     if (!m_ctrl->services().contains(serviceUuid())) {
-        qCWarning(lcRaceBox) << "Service" << serviceUuid() << "not found on device — disconnecting";
-        m_ctrl->disconnectFromDevice();
+        qCWarning(lcRaceBox) << "Service" << serviceUuid() << "not found on device";
+        dropLink("service missing");
         return;
     }
 
@@ -177,6 +192,12 @@ void BleGpsProviderBase::onAllServicesDiscovered()
     connect(m_service, &QLowEnergyService::errorOccurred, this,
             [this](QLowEnergyService::ServiceError e) {
                 qCWarning(lcRaceBox) << deviceLabel() << "GATT error" << e;
+                // During setup (discovery, enabling notifications) an error
+                // means the link will never deliver data — typically stale
+                // BlueZ objects after a too-quick reconnect. Start over. Once
+                // streaming, a failed write/read is the integration's to retry.
+                if (!m_ready)
+                    dropLink("GATT error during setup");
             });
     // SkipValueDiscovery: finds characteristics and descriptors without reading
     // their values — fewer BLE round-trips, faster than full discovery.
@@ -191,6 +212,7 @@ void BleGpsProviderBase::onServiceStateChanged(QLowEnergyService::ServiceState s
     const QLowEnergyCharacteristic notifyChar = m_service->characteristic(notifyCharUuid());
     if (!notifyChar.isValid()) {
         qCWarning(lcRaceBox) << "Notify characteristic" << notifyCharUuid() << "not found";
+        dropLink("notify characteristic missing");
         return;
     }
 
@@ -198,6 +220,7 @@ void BleGpsProviderBase::onServiceStateChanged(QLowEnergyService::ServiceState s
         QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
     if (!cccd.isValid()) {
         qCWarning(lcRaceBox) << "CCCD not found — notifications unavailable";
+        dropLink("notifications unavailable");
         return;
     }
 
@@ -211,6 +234,7 @@ void BleGpsProviderBase::onDescriptorWritten(const QLowEnergyDescriptor &d, cons
         || value != QByteArray::fromHex("0100"))
         return;
     qCInfo(lcRaceBox) << "Notifications enabled — MTU" << (m_ctrl ? m_ctrl->mtu() : 0);
+    m_setupTimer.stop();
     m_ready = true;
     onReady();
 }
@@ -258,10 +282,5 @@ bool BleGpsProviderBase::readCharacteristic(const QBluetoothUuid &charUuid)
     return true;
 }
 
-void BleGpsProviderBase::disconnectDevice()
-{
-    if (m_ctrl)
-        m_ctrl->disconnectFromDevice();
-}
 
 #endif // HAVE_BLUETOOTH

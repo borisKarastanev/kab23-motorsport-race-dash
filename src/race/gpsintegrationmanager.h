@@ -1,8 +1,10 @@
 #pragma once
 
 #include "src/race/igpsprovider.h"
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <functional>
 #include <memory>
@@ -62,6 +64,7 @@ signals:
 
 private:
     void switchTo(const QString &id);
+    void startProvider();
     void setStatusText(const QString &text);
     static bool isKnown(const QString &id);
 
@@ -71,4 +74,13 @@ private:
     QString       m_active;
     QString       m_statusText;
     std::unique_ptr<IGpsProvider> m_provider;
+
+    // Cooldown left by the last provider stopped (IGpsProvider::
+    // restartCooldownMs): the next one starts only after it has passed, so a
+    // quick off/on or back-and-forth switch can't reconnect into BlueZ's
+    // half-torn-down link. m_startTimer holds the pending deferred start.
+    QElapsedTimer m_sinceStop;
+    int           m_cooldownMs = 0;
+    QTimer        m_startTimer;
+    bool          m_providerStarted = false; // m_provider->start() has run
 };
