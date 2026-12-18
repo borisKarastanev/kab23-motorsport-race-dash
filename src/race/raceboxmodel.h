@@ -149,10 +149,11 @@ public:
     // Peak absolute g-force over the current session, read by SessionModel at
     // save time. Accumulated from every sample in onData(), not the throttled
     // gForceX/Y properties, so brief peaks between notify ticks aren't missed.
-    // NaN when no IMU sample arrived this session (e.g. a Dragy-only session):
-    // "unavailable", which callers must not record as a real 0 g.
-    double maxLatG() const;
-    double maxLonG() const;
+    // Only meaningful when sessionHasImu(): a session with no IMU sample at all
+    // (Dragy-only) has no peaks, which callers must not record as a real 0 g.
+    double maxLatG() const { return m_maxLatG; }
+    double maxLonG() const { return m_maxLonG; }
+    bool   sessionHasImu() const { return m_sessionHasImu; }
 
     // Zeroes the session g-force peaks. Called directly by SessionModel at save
     // time alongside its own accumulator resets, so every session-peak stat is
@@ -218,7 +219,6 @@ private slots:
 
 private:
     void setSpeedKmh(int kmh);
-    void applyBattery(int percent, bool charging);
 
     // A GPS sample recorded during a lap: position plus elapsed time since the
     // lap's start crossing. Declared up here (rather than beside

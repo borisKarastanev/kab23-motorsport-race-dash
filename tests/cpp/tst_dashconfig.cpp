@@ -64,7 +64,7 @@ private slots:
 
     void gpsIntegrationNewDeviceStartsWithNone();
     void gpsIntegrationExistingConfigKeepsRaceBox();
-    void gpsIntegrationChangesPersistAndUnknownIsRejected();
+    void gpsIntegrationChangesPersistAndEmptyIsIgnored();
 };
 
 void TestDashConfig::init()
@@ -464,13 +464,14 @@ void TestDashConfig::gpsIntegrationExistingConfigKeepsRaceBox()
     QCOMPARE(s.value("Gps/Integration").toString(), QStringLiteral("racebox"));
 }
 
-void TestDashConfig::gpsIntegrationChangesPersistAndUnknownIsRejected()
+void TestDashConfig::gpsIntegrationChangesPersistAndEmptyIsIgnored()
 {
     {
         DashConfig cfg;                           // new device → none
         QSignalSpy spy(&cfg, &DashConfig::gpsIntegrationChanged);
-        cfg.setGpsIntegration("bogus");           // ignored
-        QCOMPARE(cfg.gpsIntegration(), QStringLiteral("none"));
+        cfg.setGpsIntegration(QString());         // empty: ignored (validity of
+        QCOMPARE(cfg.gpsIntegration(),            // ids is the manager's call)
+                 QStringLiteral("none"));
         QCOMPARE(spy.count(), 0);
         cfg.setGpsIntegration("dragy");
         QCOMPARE(spy.count(), 1);

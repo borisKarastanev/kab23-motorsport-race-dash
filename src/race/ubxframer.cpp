@@ -73,7 +73,9 @@ QByteArray UbxFramer::encode(quint8 cls, quint8 id, const QByteArray &payload)
     out.reserve(kOverhead + payload.size());
     out.append(char(kSync1)).append(char(kSync2));
     out.append(char(cls)).append(char(id));
-    out.append(char(payload.size() & 0xFF)).append(char((payload.size() >> 8) & 0xFF));
+    uchar len[2];
+    qToLittleEndian<quint16>(quint16(payload.size()), len);
+    out.append(reinterpret_cast<const char *>(len), 2);
     out.append(payload);
     quint8 ckA, ckB;
     checksum(out.constData() + 2, 4 + payload.size(), ckA, ckB);
@@ -83,34 +85,23 @@ QByteArray UbxFramer::encode(quint8 cls, quint8 id, const QByteArray &payload)
 
 int UbxFramer::findUnsynced(const QByteArray &b, quint8 cls, quint8 id, Frame &out)
 {
+    // Unsynced layout: class(1) id(1) len(2) payload ck(2).
     for (int i = 0; i + 6 <= b.size(); ++i) {
         if (static_cast<quint8>(b[i]) != cls || static_cast<quint8>(b[i + 1]) != id)
             continue;
-        const int len = static_cast<quint8>(b[i + 2]) | (static_cast<quint8>(b[i + 3]) << 8);
+        const int len = qFromLittleEndian<quint16>(
+            reinterpret_cast<const uchar *>(b.constData() + i + 2));
         if (len > kMaxPayload || i + 6 + len > b.size())
             continue; // not a frame, or not all of it here yet
-        if (parseUnsynced(b.mid(i, 6 + len), out))
-            return i;
+        quint8 ckA, ckB;
+        checksum(b.constData() + i, 4 + len, ckA, ckB);
+        if (ckA != static_cast<quint8>(b[i + 4 + len]) ||
+            ckB != static_cast<quint8>(b[i + 5 + len]))
+            continue;
+        out.cls     = cls;
+        out.id      = id;
+        out.payload = b.mid(i + 4, len);
+        return i;
     }
     return -1;
-}
-
-bool UbxFramer::parseUnsynced(const QByteArray &bytes, Frame &out)
-{
-    // class(1) id(1) len(2) payload ck(2)
-    if (bytes.size() < 6)
-        return false;
-    const int payLen = qFromLittleEndian<quint16>(
-        reinterpret_cast<const uchar *>(bytes.constData() + 2));
-    if (bytes.size() != 6 + payLen)
-        return false;
-    quint8 ckA, ckB;
-    checksum(bytes.constData(), 4 + payLen, ckA, ckB);
-    if (ckA != static_cast<quint8>(bytes[4 + payLen]) ||
-        ckB != static_cast<quint8>(bytes[5 + payLen]))
-        return false;
-    out.cls     = static_cast<quint8>(bytes[0]);
-    out.id      = static_cast<quint8>(bytes[1]);
-    out.payload = bytes.mid(4, payLen);
-    return true;
 }

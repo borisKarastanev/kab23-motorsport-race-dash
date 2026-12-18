@@ -6,11 +6,14 @@
 
 namespace {
 struct Integration { const char *id; const char *name; };
-// Display order of the Settings rows.
+// The one list of GPS integrations, in Settings row order. DashConfig stores
+// whatever id it is given; this table decides what is valid.
 constexpr Integration kIntegrations[] = {
     {"racebox", "RACEBOX"},
     {"dragy",   "DRAGY"},
 };
+// How "no integration" is persisted. (In QML, active is "" instead.)
+constexpr char kStoredNone[] = "none";
 }
 
 GpsIntegrationManager::GpsIntegrationManager(DashConfig *config, RaceBoxModel *model,
@@ -20,8 +23,6 @@ GpsIntegrationManager::GpsIntegrationManager(DashConfig *config, RaceBoxModel *m
     , m_model(model)
     , m_factory(std::move(factory))
 {
-    m_startTimer.setSingleShot(true);
-    connect(&m_startTimer, &QTimer::timeout, this, &GpsIntegrationManager::startProvider);
 }
 
 GpsIntegrationManager::~GpsIntegrationManager()
@@ -81,34 +82,20 @@ void GpsIntegrationManager::switchTo(const QString &id)
     if (id == m_active && (m_provider || id.isEmpty()))
         return;
 
-    m_startTimer.stop(); // a deferred start for the outgoing choice is void now
     if (m_provider) {
         qCInfo(lcRaceBox) << "Stopping GPS integration" << m_active;
-        // Detach first so the provider's own teardown signals can't reach the
-        // model, then stop and destroy it.
-        m_provider->disconnect();
+        // Stop while still connected: the provider's own
+        // connectionStateChanged(false) reaches the model queued behind any
+        // sample it already sent, so the old device's state can't outlive it.
         m_provider->stop();
-        // Only a provider that actually ran has a link to settle. One switched
-        // away while still waiting out its cooldown leaves the clock running
-        // from the provider before it.
-        if (m_providerStarted) {
-            m_cooldownMs = m_provider->restartCooldownMs();
-            m_sinceStop.start();
-        }
-        m_providerStarted = false;
+        m_provider->disconnect();
         m_provider.reset();
-
-        // Reset the model as if the old device had dropped. Queued, like every
-        // provider → model signal, so it lands after any sample the old
-        // provider had already posted rather than ahead of it.
-        QMetaObject::invokeMethod(m_model, [m = m_model] { m->onConnectionStateChanged(false); },
-                                  Qt::QueuedConnection);
     }
     setStatusText(QString());
 
     const bool changed = m_active != id;
     m_active = id;
-    m_config->setGpsIntegration(id.isEmpty() ? QStringLiteral("none") : id);
+    m_config->setGpsIntegration(id.isEmpty() ? QString::fromLatin1(kStoredNone) : id);
     if (changed)
         emit activeChanged();
 
@@ -137,21 +124,7 @@ void GpsIntegrationManager::switchTo(const QString &id)
     connect(m_provider.get(), &IGpsProvider::statusTextChanged,
             this, &GpsIntegrationManager::setStatusText);
 
-    const qint64 left = m_sinceStop.isValid() ? m_cooldownMs - m_sinceStop.elapsed() : 0;
-    if (left > 0) {
-        qCInfo(lcRaceBox) << "Starting GPS integration" << id << "in" << left << "ms (link teardown)";
-        m_startTimer.start(int(left));
-        return;
-    }
-    startProvider();
-}
-
-void GpsIntegrationManager::startProvider()
-{
-    if (!m_provider)
-        return;
-    qCInfo(lcRaceBox) << "Starting GPS integration" << m_active;
-    m_providerStarted = true;
+    qCInfo(lcRaceBox) << "Starting GPS integration" << id;
     m_provider->start();
 }
 

@@ -19,10 +19,6 @@ static constexpr double kBaseLapS          = 15.0;   // 0:15.000
 static constexpr double kLapImprovementS   = 0.20;   // each lap faster by this much
 static constexpr double kAvgSpeedKmh       = 120.0;
 static constexpr double kSpeedAmplitudeKmh = 40.0;   // ±40 km/h → range 80–160 km/h
-static constexpr int    kRaceBoxTickHz     = 50;
-static constexpr int    kDragyTickHz       = 25;
-static constexpr int    kDragyConfigureMs  = 3000;
-static constexpr int    kDragyBatteryPct   = 72;
 
 static int lapTicks(int lapIndex, int tickHz)
 {
@@ -41,15 +37,25 @@ void MockRaceBoxProvider::defaultFinishLine(double &latA, double &lonA, double &
     latB = centerLat - halfWidthDeg; lonB = centerLon;
 }
 
+MockRaceBoxProvider::Profile MockRaceBoxProvider::profileFor(Device device)
+{
+    switch (device) {
+    case Device::Dragy:   // the rate DragyProvider configures; no IMU; fd04 battery
+        return {25, false, 72, false, 3000};
+    case Device::RaceBox:
+    default:
+        return {50, true,  85, true,  0};
+    }
+}
+
 MockRaceBoxProvider::MockRaceBoxProvider(Device device, QObject *parent)
     : IGpsProvider(parent)
-    , m_device(device)
-    , m_tickHz(device == Device::Dragy ? kDragyTickHz : kRaceBoxTickHz)
+    , m_profile(profileFor(device))
 {
-    m_timer.setInterval(1000 / m_tickHz);
+    m_timer.setInterval(1000 / m_profile.tickHz);
     connect(&m_timer, &QTimer::timeout, this, &MockRaceBoxProvider::onTick);
     m_configureTimer.setSingleShot(true);
-    m_configureTimer.setInterval(kDragyConfigureMs);
+    m_configureTimer.setInterval(m_profile.configureMs);
     connect(&m_configureTimer, &QTimer::timeout, this, &MockRaceBoxProvider::beginStreaming);
 }
 
@@ -59,7 +65,7 @@ void MockRaceBoxProvider::start()
     m_currentLap   = 0;
     m_lapStartTick = 0;
     m_stopped      = false;
-    if (m_device == Device::Dragy) {
+    if (m_profile.configureMs > 0) {
         emit statusTextChanged(QStringLiteral("CONFIGURING"));
         m_configureTimer.start();
         return;
@@ -71,8 +77,8 @@ void MockRaceBoxProvider::beginStreaming()
 {
     emit statusTextChanged(QString());
     emit connectionStateChanged(true);
-    if (m_device == Device::Dragy)
-        emit batteryChanged(kDragyBatteryPct, false);
+    if (!m_profile.batteryInPacket)
+        emit batteryChanged(m_profile.batteryPct, false);
     m_timer.start();
 }
 
@@ -91,7 +97,7 @@ void MockRaceBoxProvider::onTick()
     ++m_tick;
 
     // Advance to next lap when current lap duration has elapsed
-    const int currentLapTicks = lapTicks(m_currentLap, m_tickHz);
+    const int currentLapTicks = lapTicks(m_currentLap, m_profile.tickHz);
     if (static_cast<int>(m_tick - m_lapStartTick) >= currentLapTicks) {
         ++m_currentLap;
         m_lapStartTick = m_tick;
@@ -111,13 +117,11 @@ void MockRaceBoxProvider::onTick()
     d.fixStatus  = 3;
     d.fixFlags   = 0x01;
     d.numSvs     = 12;
-    const bool imu = m_device == Device::RaceBox;
+    const bool imu = m_profile.hasImu;
     d.hasImu     = imu;
     d.gForceZMg  = imu ? 1000 : 0; // ~1g vertical in both phases
-    if (imu) {
-        d.batteryPercent  = 85;    // RaceBox: in every packet
-        d.batteryCharging = false;
-    }                              // Dragy: once, via batteryChanged()
+    if (m_profile.batteryInPacket)
+        d.batteryPercent = m_profile.batteryPct;
 
     // GpsData is hand-constructed here (no wire decode), so the GNSS time
     // block needs seeding too, or it would be left uninitialised. The mock's
@@ -135,7 +139,7 @@ void MockRaceBoxProvider::onTick()
     // Stationary phase — 15 s at speed 0 so the Save Session button can be used
     if (m_stopped) {
         const int stoppedTicks = static_cast<int>(m_tick - m_lapStartTick);
-        if (stoppedTicks > 15 * m_tickHz) {
+        if (stoppedTicks > 15 * m_profile.tickHz) {
             m_timer.stop();
             emit connectionStateChanged(false);
             return;
@@ -150,7 +154,7 @@ void MockRaceBoxProvider::onTick()
     }
 
     const int    tickInLap    = static_cast<int>(m_tick - m_lapStartTick);
-    const int    thisLapTicks = lapTicks(m_currentLap, m_tickHz);
+    const int    thisLapTicks = lapTicks(m_currentLap, m_profile.tickHz);
     const double phase        = (static_cast<double>(tickInLap) / thisLapTicks) * 2.0 * M_PI;
 
     // Speed: two peaks per lap (two straights), average = kAvgSpeedKmh

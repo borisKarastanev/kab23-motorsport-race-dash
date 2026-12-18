@@ -3,6 +3,19 @@
 #include "src/race/blegpsproviderbase.h"
 #include "src/core/logging.h"
 #include <QBluetoothLocalDevice>
+#include <QElapsedTimer>
+
+namespace {
+// When any BLE GPS link was last torn down, process-wide: the BlueZ settle
+// belongs to the adapter, not to one provider instance, so a provider started
+// right after another was stopped (an integration switch, or a quick off/on)
+// waits out the remainder before it scans.
+QElapsedTimer &lastLinkClosed()
+{
+    static QElapsedTimer t;
+    return t;
+}
+}
 
 BleGpsProviderBase::BleGpsProviderBase(QObject *parent)
     : IGpsProvider(parent)
@@ -49,6 +62,14 @@ void BleGpsProviderBase::start()
         connect(m_scanner, &QBluetoothDeviceDiscoveryAgent::errorOccurred,
                 this, &BleGpsProviderBase::onScanError);
     }
+    const qint64 settleLeft = lastLinkClosed().isValid()
+        ? kTeardownSettleMs - lastLinkClosed().elapsed() : 0;
+    if (settleLeft > 0) {
+        qCInfo(lcRaceBox) << "Scanning for" << deviceLabel() << "in" << settleLeft
+                          << "ms (previous link still tearing down)";
+        scheduleScan(int(settleLeft));
+        return;
+    }
     qCInfo(lcRaceBox) << "Scanning for" << deviceLabel();
     startScan();
 }
@@ -79,6 +100,7 @@ void BleGpsProviderBase::teardownLink()
         m_service = nullptr;
     }
     if (m_ctrl) {
+        lastLinkClosed().start();
         // Disconnect our slots first: a teardown must not re-enter
         // onDisconnected() and schedule a rescan.
         m_ctrl->disconnect(this);
