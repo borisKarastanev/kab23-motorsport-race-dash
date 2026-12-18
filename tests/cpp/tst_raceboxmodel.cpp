@@ -3,7 +3,7 @@
 #include <cmath>
 
 #include "src/race/raceboxmodel.h"
-#include "src/race/raceboxdata.h"
+#include "src/race/gpsdata.h"
 
 namespace {
 
@@ -12,9 +12,9 @@ constexpr double kGateLat  = 51.0;
 constexpr double kGateLonA = -0.001;
 constexpr double kGateLonB =  0.001;
 
-RaceBoxData makeFix(double lat, double lon, bool hasFix = true, int speedMmS = 16667 /* ~60 km/h */)
+GpsData makeFix(double lat, double lon, bool hasFix = true, int speedMmS = 16667 /* ~60 km/h */)
 {
-    RaceBoxData d{};
+    GpsData d{};
     d.fixStatus  = hasFix ? 3 : 0;
     d.fixFlags   = hasFix ? 0x01 : 0x00;
     d.numSvs     = 8;
@@ -24,7 +24,6 @@ RaceBoxData makeFix(double lat, double lon, bool hasFix = true, int speedMmS = 1
     d.gForceXMg  = 0;
     d.gForceYMg  = 0;
     d.gForceZMg  = 0;
-    d.batteryRaw = 0;
     return d;
 }
 
@@ -112,6 +111,8 @@ private slots:
     void reverseCrossingRejected();
     void secondSameDirectionCrossingCompletesLap();
     void batteryAndGForceDecodeIndependentOfFix();
+    void noImuReportsGForceUnavailable();
+    void outOfBandBatteryAndDisconnectClearCapabilities();
     void lowSpeedNoiseFlooredToZero();
     void speedAboveNoiseFloorReportedExactly();
     void disconnectPublishesZeroSpeed();
@@ -215,8 +216,9 @@ void TestRaceBoxModel::batteryAndGForceDecodeIndependentOfFix()
     RaceBoxModel model;
     QSignalSpy speedSpy(&model, &RaceBoxModel::speedKmhChanged);
 
-    RaceBoxData d = makeFix(0.0, 0.0, /*hasFix=*/false);
-    d.batteryRaw = 0x55; // 0b01010101 -> 85%, not charging
+    GpsData d = makeFix(0.0, 0.0, /*hasFix=*/false);
+    d.batteryPercent  = 85;
+    d.batteryCharging = false;
     d.gForceXMg  = 500;  // 0.5 g
     model.onData(d);
 
@@ -226,12 +228,74 @@ void TestRaceBoxModel::batteryAndGForceDecodeIndependentOfFix()
     QCOMPARE(speedSpy.count(), 1);
     QCOMPARE(speedSpy.takeFirst().at(0).toInt(), 60);
 
-    RaceBoxData d2 = makeFix(0.0, 0.0, /*hasFix=*/false);
-    d2.batteryRaw = 0xD2; // 0b11010010 -> 0x52=82%, charging bit set
+    GpsData d2 = makeFix(0.0, 0.0, /*hasFix=*/false);
+    d2.batteryPercent  = 82;
+    d2.batteryCharging = true;
     model.onData(d2);
 
     QCOMPARE(model.batteryPercent(), 82);
     QCOMPARE(model.batteryCharging(), true);
+}
+
+void TestRaceBoxModel::noImuReportsGForceUnavailable()
+{
+    RaceBoxModel model;
+    // Nothing yet this session: peaks are unavailable, not 0 g.
+    QVERIFY(!model.sessionHasImu());
+
+    // A Dragy-style sample: no IMU, no battery in-band. Stray G values must be
+    // ignored rather than trusted.
+    GpsData d = makeFix(0.0, 0.0);
+    d.hasImu    = false;
+    d.gForceXMg = 900;
+    model.onData(d);
+    QCOMPARE(model.hasImu(), false);
+    QCOMPARE(model.gForceX(), 0.0);
+    QVERIFY(!model.sessionHasImu());
+    QCOMPARE(model.batteryKnown(), false);
+
+    // An IMU sample makes the session peaks real...
+    GpsData imu = makeFix(0.0, 0.0);
+    imu.gForceXMg = -1200;
+    imu.gForceYMg = 400;
+    model.onData(imu);
+    QCOMPARE(model.hasImu(), true);
+    QVERIFY(model.sessionHasImu());
+    QCOMPARE(model.maxLatG(), 1.2);
+    QCOMPARE(model.maxLonG(), 0.4);
+
+    // ...and they survive later no-IMU samples, until the session is reset.
+    model.onData(d);
+    QCOMPARE(model.maxLatG(), 1.2);
+    model.resetSessionStats();
+    QVERIFY(!model.sessionHasImu());
+    QCOMPARE(model.maxLatG(), 0.0);
+}
+
+void TestRaceBoxModel::outOfBandBatteryAndDisconnectClearCapabilities()
+{
+    RaceBoxModel model;
+    QSignalSpy knownSpy(&model, &RaceBoxModel::batteryKnownChanged);
+    model.onConnectionStateChanged(true);
+    QCOMPARE(model.batteryKnown(), false);
+
+    model.onBatteryChanged(64, false);
+    QCOMPARE(model.batteryKnown(), true);
+    QCOMPARE(model.batteryPercent(), 64);
+    QCOMPARE(model.batteryCharging(), false);
+    QTRY_VERIFY(knownSpy.count() >= 1); // emitted on the 10 Hz notify tick
+
+    model.onBatteryChanged(140, false); // clamped
+    QCOMPARE(model.batteryPercent(), 100);
+
+    model.onData(makeFix(0.0, 0.0));    // IMU sample (GpsData default)
+    QCOMPARE(model.hasImu(), true);
+
+    // Switching integrations goes through a disconnect: the next device
+    // reports its own capabilities.
+    model.onConnectionStateChanged(false);
+    QCOMPARE(model.hasImu(), false);
+    QCOMPARE(model.batteryKnown(), false);
 }
 
 void TestRaceBoxModel::lowSpeedNoiseFlooredToZero()

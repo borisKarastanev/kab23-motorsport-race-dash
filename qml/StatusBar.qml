@@ -15,56 +15,68 @@ Rectangle {
         anchors.rightMargin: 10
         spacing: 16
 
-        // RaceBox connection
+        // GPS integration chips — connection (RaceBox / Dragy) and fix — hidden
+        // together when Settings → Integrations has none on. (The battery chip
+        // below hides on its own: with no integration nothing is connected.)
         Row {
-            spacing: 5
-            Rectangle {
-                width: 8; height: 8
-                radius: 4
+            spacing: 16
+            visible: gpsIntegrations.active !== ""
+
+            Row {
+                spacing: 5
                 anchors.verticalCenter: parent.verticalCenter
-                color: raceBoxModel.connected ? "#00cc44" : "#cc8800"
-                SequentialAnimation on opacity {
-                    running: !raceBoxModel.connected
-                    loops: Animation.Infinite
-                    NumberAnimation { to: 0.25; duration: 800; easing.type: Easing.InOutSine }
-                    NumberAnimation { to: 1.0;  duration: 800; easing.type: Easing.InOutSine }
+                Rectangle {
+                    width: 8; height: 8
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: raceBoxModel.connected ? "#00cc44" : "#cc8800"
+                    SequentialAnimation on opacity {
+                        running: !raceBoxModel.connected
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.25; duration: 800; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 1.0;  duration: 800; easing.type: Easing.InOutSine }
+                    }
+                }
+                Text {
+                    text: gpsIntegrations.statusText !== "" ? gpsIntegrations.statusText
+                        : raceBoxModel.connected ? gpsIntegrations.activeName
+                        : "SCANNING..."
+                    color: raceBoxModel.connected && gpsIntegrations.statusText === "" ? "#448844" : "#886600"
+                    font.pixelSize: 11
+                    font.letterSpacing: 1
+                    font.family: "monospace"
+                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
-            Text {
-                text: raceBoxModel.connected ? "RACEBOX" : "SCANNING..."
-                color: raceBoxModel.connected ? "#448844" : "#886600"
-                font.pixelSize: 11
-                font.letterSpacing: 1
-                font.family: "monospace"
+
+            // GPS fix + satellites
+            Row {
+                spacing: 4
                 anchors.verticalCenter: parent.verticalCenter
+                Text {
+                    text: "\u{1F6F0}"   // 🛰
+                    font.pixelSize: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: raceBoxModel.hasFix ? "#448844" : "#444444"
+                }
+                Text {
+                    text: raceBoxModel.hasFix
+                          ? raceBoxModel.satellites + " SVs"
+                          : "NO FIX"
+                    color: raceBoxModel.hasFix ? "#448844" : "#444444"
+                    font.pixelSize: 11
+                    font.letterSpacing: 1
+                    font.family: "monospace"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
         }
 
-        // GPS fix + satellites
+        // Battery — only once the device has reported it (the Dragy answers a
+        // periodic read; the RaceBox sends it in every packet).
         Row {
             spacing: 4
-            Text {
-                text: "\u{1F6F0}"   // 🛰
-                font.pixelSize: 12
-                anchors.verticalCenter: parent.verticalCenter
-                color: raceBoxModel.hasFix ? "#448844" : "#444444"
-            }
-            Text {
-                text: raceBoxModel.hasFix
-                      ? raceBoxModel.satellites + " SVs"
-                      : "NO FIX"
-                color: raceBoxModel.hasFix ? "#448844" : "#444444"
-                font.pixelSize: 11
-                font.letterSpacing: 1
-                font.family: "monospace"
-                anchors.verticalCenter: parent.verticalCenter
-            }
-        }
-
-        // Battery
-        Row {
-            spacing: 4
-            visible: raceBoxModel.connected
+            visible: raceBoxModel.connected && raceBoxModel.batteryKnown
             Text {
                 text: raceBoxModel.batteryCharging ? "⚡" : "\u{1F50B}"
                 font.pixelSize: 12

@@ -17,6 +17,7 @@
 #include "src/device/dashconfig.h"
 #include "src/race/raceboxmodel.h"
 #include "src/race/mockraceboxprovider.h"
+#include "src/race/gpsintegrationmanager.h"
 #include "src/race/sessionmodel.h"
 #include "src/race/trackmodel.h"
 #include "src/core/logging.h"
@@ -32,6 +33,7 @@
 
 #ifdef HAVE_BLUETOOTH
 #include "src/race/raceboxprovider.h"
+#include "src/race/dragyprovider.h"
 #endif
 
 int main(int argc, char *argv[])
@@ -43,7 +45,7 @@ int main(int argc, char *argv[])
     // opens its log file immediately).
     QCoreApplication::setApplicationName("bmw-e46-dash");
     qRegisterMetaType<QCanBusFrame>("QCanBusFrame");
-    qRegisterMetaType<RaceBoxData>("RaceBoxData");
+    qRegisterMetaType<GpsData>("GpsData");
     qRegisterMetaType<AnalogScaling::Sample>("AnalogScaling::Sample");
 
     // Installs the message handler before anything else logs, so startup
@@ -134,21 +136,27 @@ int main(int argc, char *argv[])
     QObject::connect(&dashConfig, &DashConfig::analogInputsInUseChanged, analogProvider.get(),
                      [&dashConfig, p = analogProvider.get()] { p->setEnabled(dashConfig.analogInputsInUse()); });
 
-    // RaceBox provider
-    std::unique_ptr<IRaceBoxProvider> raceBoxProvider;
+    // GPS integration (RaceBox / Dragy / none), switchable at runtime from
+    // Settings → Integrations. The factory is the one place an id becomes a
+    // provider: real BLE on the Pi, the matching mock under --mock.
+    GpsIntegrationManager gpsIntegrations(&dashConfig, &raceBoxModel,
+        [useMock, &dashConfig](const QString &id) -> std::unique_ptr<IGpsProvider> {
+            const bool dragy = id == QLatin1String("dragy");
 #ifdef HAVE_BLUETOOTH
-    if (!useMock)
-        raceBoxProvider = std::make_unique<RaceBoxProvider>(dashConfig.raceBoxDeviceName());
-    else
+            if (!useMock) {
+                if (dragy)
+                    return std::make_unique<DragyProvider>(dashConfig.dragyDeviceName(),
+                                                           dashConfig.dragyRateHz());
+                return std::make_unique<RaceBoxProvider>(dashConfig.raceBoxDeviceName());
+            }
+#else
+            Q_UNUSED(dashConfig)
+            if (!useMock)
+                qCWarning(lcApp) << "Built without Qt Bluetooth — simulating the GPS";
 #endif
-        raceBoxProvider = std::make_unique<MockRaceBoxProvider>();
-
-    QObject::connect(raceBoxProvider.get(), &IRaceBoxProvider::dataReady,
-                     &raceBoxModel, &RaceBoxModel::onData,
-                     Qt::QueuedConnection);
-    QObject::connect(raceBoxProvider.get(), &IRaceBoxProvider::connectionStateChanged,
-                     &raceBoxModel, &RaceBoxModel::onConnectionStateChanged,
-                     Qt::QueuedConnection);
+            return std::make_unique<MockRaceBoxProvider>(
+                dragy ? MockRaceBoxProvider::Device::Dragy : MockRaceBoxProvider::Device::RaceBox);
+        });
     QObject::connect(&raceBoxModel, &RaceBoxModel::speedKmhChanged,
                      &dataModel, &CanDataModel::setSpeed);
     QObject::connect(&sessionModel, &SessionModel::sessionSaved,
@@ -202,6 +210,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("dataModel",       &dataModel);
     engine.rootContext()->setContextProperty("analogModel",     &analogModel);
     engine.rootContext()->setContextProperty("raceBoxModel",    &raceBoxModel);
+    engine.rootContext()->setContextProperty("gpsIntegrations", &gpsIntegrations);
     engine.rootContext()->setContextProperty("sessionModel",    &sessionModel);
     engine.rootContext()->setContextProperty("trackModel",      &trackModel);
     engine.rootContext()->setContextProperty("updateModel",     &updateModel);
@@ -289,7 +298,7 @@ int main(int argc, char *argv[])
     }
 
     canProvider->start();
-    raceBoxProvider->start();
+    gpsIntegrations.start();
     analogProvider->start();
     return app.exec();
 }

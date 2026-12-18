@@ -19,11 +19,10 @@ static constexpr double kBaseLapS          = 15.0;   // 0:15.000
 static constexpr double kLapImprovementS   = 0.20;   // each lap faster by this much
 static constexpr double kAvgSpeedKmh       = 120.0;
 static constexpr double kSpeedAmplitudeKmh = 40.0;   // ±40 km/h → range 80–160 km/h
-static constexpr int    kTickHz            = 50;
 
-static int lapTicks(int lapIndex)
+static int lapTicks(int lapIndex, int tickHz)
 {
-    return static_cast<int>((kBaseLapS - lapIndex * kLapImprovementS) * kTickHz);
+    return static_cast<int>((kBaseLapS - lapIndex * kLapImprovementS) * tickHz);
 }
 
 void MockRaceBoxProvider::defaultFinishLine(double &latA, double &lonA, double &latB, double &lonB)
@@ -38,11 +37,26 @@ void MockRaceBoxProvider::defaultFinishLine(double &latA, double &lonA, double &
     latB = centerLat - halfWidthDeg; lonB = centerLon;
 }
 
-MockRaceBoxProvider::MockRaceBoxProvider(QObject *parent)
-    : IRaceBoxProvider(parent)
+MockRaceBoxProvider::Profile MockRaceBoxProvider::profileFor(Device device)
 {
-    m_timer.setInterval(1000 / kTickHz);
+    switch (device) {
+    case Device::Dragy:   // the rate DragyProvider configures; no IMU; fd04 battery
+        return {25, false, 72, false, 3000};
+    case Device::RaceBox:
+    default:
+        return {50, true,  85, true,  0};
+    }
+}
+
+MockRaceBoxProvider::MockRaceBoxProvider(Device device, QObject *parent)
+    : IGpsProvider(parent)
+    , m_profile(profileFor(device))
+{
+    m_timer.setInterval(1000 / m_profile.tickHz);
     connect(&m_timer, &QTimer::timeout, this, &MockRaceBoxProvider::onTick);
+    m_configureTimer.setSingleShot(true);
+    m_configureTimer.setInterval(m_profile.configureMs);
+    connect(&m_configureTimer, &QTimer::timeout, this, &MockRaceBoxProvider::beginStreaming);
 }
 
 void MockRaceBoxProvider::start()
@@ -51,14 +65,31 @@ void MockRaceBoxProvider::start()
     m_currentLap   = 0;
     m_lapStartTick = 0;
     m_stopped      = false;
+    if (m_profile.configureMs > 0) {
+        emit statusTextChanged(QStringLiteral("CONFIGURING"));
+        m_configureTimer.start();
+        return;
+    }
+    beginStreaming();
+}
+
+void MockRaceBoxProvider::beginStreaming()
+{
+    emit statusTextChanged(QString());
     emit connectionStateChanged(true);
+    if (!m_profile.batteryInPacket)
+        emit batteryChanged(m_profile.batteryPct, false);
     m_timer.start();
 }
 
 void MockRaceBoxProvider::stop()
 {
+    const bool wasActive = m_timer.isActive();
+    m_configureTimer.stop();
     m_timer.stop();
-    emit connectionStateChanged(false);
+    emit statusTextChanged(QString());
+    if (wasActive)
+        emit connectionStateChanged(false);
 }
 
 void MockRaceBoxProvider::onTick()
@@ -66,7 +97,7 @@ void MockRaceBoxProvider::onTick()
     ++m_tick;
 
     // Advance to next lap when current lap duration has elapsed
-    const int currentLapTicks = lapTicks(m_currentLap);
+    const int currentLapTicks = lapTicks(m_currentLap, m_profile.tickHz);
     if (static_cast<int>(m_tick - m_lapStartTick) >= currentLapTicks) {
         ++m_currentLap;
         m_lapStartTick = m_tick;
@@ -77,19 +108,22 @@ void MockRaceBoxProvider::onTick()
         }
     }
 
-    // Value-initialized: RaceBoxData has no default member initializers, so a
-    // plain `RaceBoxData d;` leaves every unassigned field indeterminate. The
+    // Value-initialized: most GpsData fields have no default member
+    // initializers, so a plain `GpsData d;` leaves them indeterminate. The
     // stationary branch below assigns only lat/lon and relies on speedMmS being
     // zero — without the braces it inherits the previous tick's stack slot and
     // the "parked" phase reports the last lap's speed.
-    RaceBoxData d{};
+    GpsData d{};
     d.fixStatus  = 3;
     d.fixFlags   = 0x01;
     d.numSvs     = 12;
-    d.gForceZMg  = 1000; // ~1g vertical in both phases
-    d.batteryRaw = 85;
+    const bool imu = m_profile.hasImu;
+    d.hasImu     = imu;
+    d.gForceZMg  = imu ? 1000 : 0; // ~1g vertical in both phases
+    if (m_profile.batteryInPacket)
+        d.batteryPercent = m_profile.batteryPct;
 
-    // RaceBoxData is hand-constructed here (no wire decode), so the GNSS time
+    // GpsData is hand-constructed here (no wire decode), so the GNSS time
     // block needs seeding too, or it would be left uninitialised. The mock's
     // wall clock is the dev box's real clock, which is exactly what TimeModel's
     // SYNC FROM GPS exercises against under --mock.
@@ -105,7 +139,7 @@ void MockRaceBoxProvider::onTick()
     // Stationary phase — 15 s at speed 0 so the Save Session button can be used
     if (m_stopped) {
         const int stoppedTicks = static_cast<int>(m_tick - m_lapStartTick);
-        if (stoppedTicks > 15 * kTickHz) {
+        if (stoppedTicks > 15 * m_profile.tickHz) {
             m_timer.stop();
             emit connectionStateChanged(false);
             return;
@@ -113,14 +147,14 @@ void MockRaceBoxProvider::onTick()
 
         d.latitude  = kTrackLat + kTrackRadius;
         d.longitude = kTrackLon;
-        // speedMmS, gForceXMg, gForceYMg stay zero from the `RaceBoxData d{}`
+        // speedMmS, gForceXMg, gForceYMg stay zero from the `GpsData d{}`
         // value-initialization above — that's what makes this phase "parked".
         emit dataReady(d);
         return;
     }
 
     const int    tickInLap    = static_cast<int>(m_tick - m_lapStartTick);
-    const int    thisLapTicks = lapTicks(m_currentLap);
+    const int    thisLapTicks = lapTicks(m_currentLap, m_profile.tickHz);
     const double phase        = (static_cast<double>(tickInLap) / thisLapTicks) * 2.0 * M_PI;
 
     // Speed: two peaks per lap (two straights), average = kAvgSpeedKmh
@@ -135,8 +169,10 @@ void MockRaceBoxProvider::onTick()
     d.longitude  = kTrackLon + kTrackRadius * std::sin(angle);
     d.speedMmS   = static_cast<qint32>(kmh * kMmSPerKmh);
     // G-forces: lateral in corners, longitudinal under braking/acceleration
-    d.gForceXMg  = static_cast<qint16>(-600.0 * std::sin(phase));       // lateral
-    d.gForceYMg  = static_cast<qint16>( 300.0 * std::sin(phase * 2.0)); // longitudinal
+    if (imu) {
+        d.gForceXMg = static_cast<qint16>(-600.0 * std::sin(phase));       // lateral
+        d.gForceYMg = static_cast<qint16>( 300.0 * std::sin(phase * 2.0)); // longitudinal
+    }
 
     emit dataReady(d);
 }

@@ -36,6 +36,30 @@ target_link_libraries(tst_raceboxmodel PRIVATE Qt6::Test)
 add_test(NAME tst_raceboxmodel COMMAND tst_raceboxmodel)
 set_tests_properties(tst_raceboxmodel PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
 
+# ── ubx: UBX framing, RaceBox / NAV-PVT decode, Dragy doc commands ────
+add_executable(tst_ubx cpp/tst_ubx.cpp
+    ${APP_SRC_DIR}/src/race/ubxframer.cpp
+    ${APP_SRC_DIR}/src/race/ubxdecode.cpp
+)
+target_include_directories(tst_ubx PRIVATE ${APP_SRC_DIR})
+target_link_libraries(tst_ubx PRIVATE Qt6::Test)
+add_test(NAME tst_ubx COMMAND tst_ubx)
+set_tests_properties(tst_ubx PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
+
+# ── gpsintegrationmanager: exclusive-or-none switching, model reset ───
+add_executable(tst_gpsintegrationmanager cpp/tst_gpsintegrationmanager.cpp
+    # Header-only Q_OBJECT: listed so AUTOMOC generates its signals.
+    ${APP_SRC_DIR}/src/race/igpsprovider.h
+    ${APP_SRC_DIR}/src/race/gpsintegrationmanager.cpp
+    ${APP_SRC_DIR}/src/race/raceboxmodel.cpp
+    ${APP_SRC_DIR}/src/device/dashconfig.cpp
+    ${APP_SRC_DIR}/src/core/logging.cpp
+)
+target_include_directories(tst_gpsintegrationmanager PRIVATE ${APP_SRC_DIR})
+target_link_libraries(tst_gpsintegrationmanager PRIVATE Qt6::Test)
+add_test(NAME tst_gpsintegrationmanager COMMAND tst_gpsintegrationmanager)
+set_tests_properties(tst_gpsintegrationmanager PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
+
 # ── optimallap: shared optimal-lap rule, free functions, no Qt object ─
 add_executable(tst_optimallap cpp/tst_optimallap.cpp ${APP_SRC_DIR}/src/race/optimallap.cpp)
 target_include_directories(tst_optimallap PRIVATE ${APP_SRC_DIR})
