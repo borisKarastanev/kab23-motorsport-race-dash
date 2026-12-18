@@ -23,6 +23,9 @@ DragyProvider::DragyProvider(const QString &deviceNamePrefix, int targetRateHz, 
     m_replyTimer.setInterval(kReplyTimeoutMs);
     connect(&m_replyTimer, &QTimer::timeout, this, &DragyProvider::onReplyTimeout);
 
+    m_measureTimer.setSingleShot(true);
+    connect(&m_measureTimer, &QTimer::timeout, this, &DragyProvider::onMeasureTimer);
+
     m_batteryTimer.setInterval(kBatteryPollMs);
     connect(&m_batteryTimer, &QTimer::timeout, this,
             [this] { readCharacteristic(kBatteryCharUuid); });
@@ -59,7 +62,11 @@ int DragyProvider::reconnectDelayMs() const
 void DragyProvider::onLinkDown()
 {
     m_framer.clear();
+    m_otherFramer.clear();
     endReply();
+    m_measureTimer.stop();
+    m_measureCounting = false;
+    m_rawLogClock.invalidate();
     m_batteryTimer.stop();
     m_histogramTimer.stop();
     m_frameCounts.clear();
@@ -72,6 +79,7 @@ void DragyProvider::onReady()
     m_batteryTimer.start();
     m_histogramReportsLeft = kHistogramReports;
     m_histogramTimer.start();
+    m_otherLogLinesLeft = kOtherLogLines;
 
     m_awaitingActivationReboot = false;
     m_step = Step::Detecting;
@@ -81,9 +89,20 @@ void DragyProvider::onReady()
 
 void DragyProvider::sendCommand(const QByteArray &frame, const char *what)
 {
-    qCInfo(lcRaceBox) << "Dragy →" << what;
+    qCInfo(lcRaceBox).noquote() << "Dragy →" << what << frame.toHex(' ');
     if (!writeCharacteristic(kCommandCharUuid, frame))
         qCWarning(lcRaceBox) << "Dragy: could not write" << what;
+    m_rawLogClock.start();
+    m_rawLogLinesLeft = kRawLogLines;
+}
+
+bool DragyProvider::takeLogLine(int &budget)
+{
+    if (budget <= 0)
+        return false;
+    if (--budget == 0)
+        qCInfo(lcRaceBox) << "Dragy: (diagnostic log limit reached)";
+    return true;
 }
 
 void DragyProvider::awaitReply()
@@ -100,21 +119,40 @@ void DragyProvider::endReply()
 
 void DragyProvider::onNotify(const QByteArray &value)
 {
-    if (m_replyTimer.isActive()) {
-        m_replyBytes.append(value);
-        if (m_replyBytes.size() > kMaxReplyBytes)
-            m_replyBytes.remove(0, m_replyBytes.size() - kMaxReplyBytes);
-    }
+    if (m_rawLogClock.isValid() && m_rawLogClock.elapsed() < kRawLogWindowMs
+        && takeLogLine(m_rawLogLinesLeft))
+        qCInfo(lcRaceBox).noquote() << "Dragy fd02 raw:" << value.toHex(' ');
 
+    collectReplyBytes(value);
     // Normal path: properly synced UBX frames. A matched reply stops the timer
     // (and clears m_replyBytes) inside handleFrame().
     for (const UbxFramer::Frame &f : m_framer.feed(value))
         handleFrame(f);
-
-    // Still waiting: the reply may be arriving without B5 62, possibly in
-    // pieces, interleaved with the NAV-PVT stream.
     if (m_replyTimer.isActive())
         tryUnsyncedReply();
+}
+
+void DragyProvider::onOtherNotify(const QBluetoothUuid &uuid, const QByteArray &value)
+{
+    // Not in the doc's data path: always worth seeing on the bench.
+    if (takeLogLine(m_otherLogLinesLeft))
+        qCInfo(lcRaceBox).noquote() << "Dragy notify on" << uuid.toString(QUuid::WithoutBraces)
+                                    << ":" << value.toHex(' ');
+    // A reply might come out here instead of on fd02: handle it the same way.
+    collectReplyBytes(value);
+    for (const UbxFramer::Frame &f : m_otherFramer.feed(value))
+        handleFrame(f);
+    if (m_replyTimer.isActive())
+        tryUnsyncedReply();
+}
+
+void DragyProvider::collectReplyBytes(const QByteArray &value)
+{
+    if (!m_replyTimer.isActive())
+        return;
+    m_replyBytes.append(value);
+    if (m_replyBytes.size() > kMaxReplyBytes)
+        m_replyBytes.remove(0, m_replyBytes.size() - kMaxReplyBytes);
 }
 
 bool DragyProvider::tryUnsyncedReply()
@@ -137,11 +175,15 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
         ++m_frameCounts[quint16(f.cls << 8 | f.id)];
 
     if (f.cls == Ubx::kClsNav && f.id == Ubx::kIdNavPvt) {
+        if (m_step == Step::Measuring && m_measureCounting)
+            ++m_navCount;
         GpsData d;
         if (Ubx::decodeNavPvt(f.payload, d))
             emit dataReady(d);
         return;
     }
+    if (f.cls == Ubx::kClsNav)
+        return; // other NAV messages (DOP, SAT) are expected and unused
 
     if (f.cls == Ubx::kClsAck) {
         // Payload = class/id of the command being answered, e.g. 06/8a for
@@ -157,54 +199,73 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
         return;
     }
 
-    if (f.cls != Ubx::kClsCfg || f.id != Ubx::kIdValGet)
-        return;
-
-    const QHash<quint32, quint64> values = Ubx::parseValGet(f.payload);
-    if (m_step == Step::Detecting) {
+    if (f.cls == Ubx::kClsCfg && f.id == Ubx::kIdValGet && m_step == Step::Detecting) {
         endReply();
-        qCInfo(lcRaceBox) << "Dragy: Performance Mode reply" << f.payload.toHex(' ');
+        const QHash<quint32, quint64> values = Ubx::parseValGet(f.payload);
         const auto expected = DragyCmd::performanceModeValues();
         bool inMode = true;
         for (auto it = expected.cbegin(); it != expected.cend(); ++it)
             inMode = inMode && values.value(it.key(), ~quint64(0)) == it.value();
-        onPerformanceModeKnown(inMode);
-    } else if (m_step == Step::ReadingRate && values.contains(DragyCmd::kKeyRateMeas)) {
-        endReply();
-        const quint64 ms = values.value(DragyCmd::kKeyRateMeas);
-        applyRate(ms > 0 ? int(1000 / ms) : 0);
+        qCInfo(lcRaceBox) << "Dragy: Performance Mode reply" << f.payload.toHex(' ')
+                          << "— in Performance Mode:" << inMode;
+        configureAndMeasure();
+        return;
     }
+
+    // Anything else is unexpected: log it whole.
+    if (takeLogLine(m_otherLogLinesLeft))
+        qCInfo(lcRaceBox).noquote()
+            << QStringLiteral("Dragy: unhandled UBX %1/%2:")
+                   .arg(f.cls, 2, 16, QLatin1Char('0')).arg(f.id, 2, 16, QLatin1Char('0'))
+            << f.payload.toHex(' ');
 }
 
 void DragyProvider::onReplyTimeout()
 {
-    switch (m_step) {
-    case Step::Detecting:
-        // Per the doc: no matching reply within 2 s means not in Performance Mode.
-        qCInfo(lcRaceBox) << "Dragy: no Performance Mode reply within 2 s";
-        onPerformanceModeKnown(false);
-        break;
-    case Step::ReadingRate:
-        qCWarning(lcRaceBox) << "Dragy: no rate reply within 2 s — setting it anyway";
-        applyRate(0);
-        break;
-    default:
-        break;
-    }
+    if (m_step != Step::Detecting)
+        return;
+    qCInfo(lcRaceBox) << "Dragy: no Performance Mode reply within 2 s — measuring the rate instead";
+    configureAndMeasure();
 }
 
-void DragyProvider::onPerformanceModeKnown(bool inPerformanceMode)
+void DragyProvider::configureAndMeasure()
 {
-    if (inPerformanceMode) {
-        qCInfo(lcRaceBox) << "Dragy: in Performance Mode";
+    sendCommand(DragyCmd::fourGnss(), "Four-GNSS");
+    sendCommand(DragyCmd::setRate(m_targetRateHz),
+                QStringLiteral("rate set %1 Hz").arg(m_targetRateHz).toLatin1().constData());
+    m_step = Step::Measuring;
+    m_measureCounting = false;
+    m_measureTimer.start(kMeasureSettleMs);
+}
+
+void DragyProvider::onMeasureTimer()
+{
+    if (m_step != Step::Measuring)
+        return;
+    if (!m_measureCounting) {
+        m_measureCounting = true;
+        m_navCount = 0;
+        m_measureClock.start();
+        m_measureTimer.start(kMeasureWindowMs);
+        return;
+    }
+
+    m_measureCounting = false;
+    const double hz = m_navCount * 1000.0 / qMax<qint64>(1, m_measureClock.elapsed());
+    const QString rate = QString::number(hz, 'f', 1);
+    if (hz >= m_targetRateHz * kRateReachedRatio) {
+        qCInfo(lcRaceBox).noquote() << "Dragy: NAV-PVT at" << rate << "Hz — target"
+                                    << m_targetRateHz << "Hz reached";
         m_activationAttempts = 0;
-        configureStream(true);
+        finishHandshake();
     } else if (m_activationAttempts < kMaxActivations) {
+        qCInfo(lcRaceBox).noquote() << "Dragy: NAV-PVT at" << rate << "Hz, target"
+                                    << m_targetRateHz << "Hz — activating Performance Mode";
         activatePerformanceMode();
     } else {
-        qCWarning(lcRaceBox) << "Dragy: still not in Performance Mode after"
-                             << m_activationAttempts << "activations — staying at the default 10 Hz";
-        configureStream(false);
+        qCWarning(lcRaceBox).noquote() << "Dragy: NAV-PVT still at" << rate << "Hz after"
+                                       << m_activationAttempts << "activations — carrying on at that rate";
+        finishHandshake();
     }
 }
 
@@ -220,30 +281,6 @@ void DragyProvider::activatePerformanceMode()
         if (m_step == Step::Activating)
             disconnectDevice();
     });
-}
-
-void DragyProvider::configureStream(bool inPerformanceMode)
-{
-    // Four-GNSS and the rate switch both need Performance Mode.
-    if (!inPerformanceMode) {
-        finishHandshake();
-        return;
-    }
-    sendCommand(DragyCmd::fourGnss(), "Four-GNSS");
-    m_step = Step::ReadingRate;
-    awaitReply();
-    sendCommand(DragyCmd::readRate(), "rate read");
-}
-
-void DragyProvider::applyRate(int currentHz)
-{
-    if (currentHz == m_targetRateHz) {
-        qCInfo(lcRaceBox) << "Dragy: rate already" << currentHz << "Hz";
-    } else {
-        qCInfo(lcRaceBox) << "Dragy: rate" << currentHz << "Hz → setting" << m_targetRateHz << "Hz";
-        sendCommand(DragyCmd::setRate(m_targetRateHz), "rate set");
-    }
-    finishHandshake();
 }
 
 void DragyProvider::finishHandshake()
