@@ -95,6 +95,11 @@ void BleGpsProviderBase::teardownLink()
     m_ready = false;
     m_setupTimer.stop();
     onLinkDown();
+    if (m_infoService) {
+        m_infoService->disconnect(this);
+        m_infoService->deleteLater();
+        m_infoService = nullptr;
+    }
     if (m_service) {
         m_service->disconnect(this);
         m_service->deleteLater();
@@ -268,6 +273,40 @@ void BleGpsProviderBase::onDescriptorWritten(const QLowEnergyDescriptor &d, cons
     if (subscribeAllNotifiable())
         subscribeOtherNotifiable();
     onReady();
+    logDeviceInfo();
+}
+
+void BleGpsProviderBase::logDeviceInfo()
+{
+    const QBluetoothUuid infoUuid(QBluetoothUuid::ServiceClassUuid::DeviceInformation);
+    if (!m_ctrl || m_infoService || !m_ctrl->services().contains(infoUuid))
+        return;
+    m_infoService = m_ctrl->createServiceObject(infoUuid, this);
+    if (!m_infoService)
+        return;
+    connect(m_infoService, &QLowEnergyService::stateChanged, this,
+            [this](QLowEnergyService::ServiceState state) {
+                if (state != QLowEnergyService::RemoteServiceDiscovered || !m_infoService)
+                    return;
+                QStringList parts;
+                for (const QLowEnergyCharacteristic &c : m_infoService->characteristics()) {
+                    const QString name = QBluetoothUuid::characteristicToString(
+                        static_cast<QBluetoothUuid::CharacteristicType>(
+                            c.uuid().toUInt16()));
+                    const QString value = QString::fromUtf8(c.value()).trimmed();
+                    parts << QStringLiteral("%1=%2")
+                                 .arg(name.isEmpty() ? c.uuid().toString(QUuid::WithoutBraces) : name,
+                                      value.isEmpty() ? QString::fromLatin1(c.value().toHex(' ')) : value);
+                }
+                qCInfo(lcRaceBox).noquote() << deviceLabel() << "device info:" << parts.join(", ");
+            });
+    // Errors here only cost the log line; never touch the GPS link over them.
+    connect(m_infoService, &QLowEnergyService::errorOccurred, this,
+            [this](QLowEnergyService::ServiceError e) {
+                qCInfo(lcRaceBox) << deviceLabel() << "device info unavailable:" << e;
+            });
+    // Full discovery reads every characteristic's value (all are short strings).
+    m_infoService->discoverDetails(QLowEnergyService::DiscoveryMode::FullDiscovery);
 }
 
 void BleGpsProviderBase::logServiceLayout() const

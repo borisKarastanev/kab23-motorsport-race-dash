@@ -87,6 +87,9 @@ private:
     // no data.
     void dropLink(const char *reason);
     void logServiceLayout() const;
+    // Reads the standard Device Information service (0x180A: model, serial,
+    // firmware, …) once per link and logs it — what device support asks for.
+    void logDeviceInfo();
     void subscribeOtherNotifiable();
 
     // BlueZ needs this long to tear a connection down before a device can be
@@ -103,6 +106,7 @@ private:
     QBluetoothDeviceDiscoveryAgent *m_scanner = nullptr;
     QLowEnergyController           *m_ctrl    = nullptr;
     QLowEnergyService              *m_service = nullptr;
+    QLowEnergyService              *m_infoService = nullptr; // 0x180A, logging only
     // The single pending scan restart. Every retry path (scan finished, scan
     // error, disconnect) goes through scheduleScan(), so retries can never
     // stack into parallel chains however many of those signals fire.

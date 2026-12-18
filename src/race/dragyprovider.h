@@ -17,9 +17,10 @@
 //   2. Four-GNSS and the target rate (CFG-VALSET), every connection.
 //   3. Measure the NAV-PVT rate actually arriving. That is the outcome that
 //      matters, and the one thing the dash can observe for sure.
-//   4. Below target: activate Performance Mode (wait 0.5 s, disconnect, wait
-//      45 s, reconnect) and go round again — at most kMaxActivations per run,
-//      then carry on at whatever rate the device gives.
+//   4. Below target: log it and carry on at the device's rate. The doc's
+//      Performance Mode activation (06 41, then disconnect for 45 s) is NOT
+//      sent automatically: it never took effect on the bench, and it writes
+//      the receiver's one-time-programmable memory.
 // NAV-PVT is decoded and forwarded throughout: the device streams at its
 // default 10 Hz while being configured, so GPS works from the first second.
 // The stream carries no IMU and no battery; battery comes from polling fd04.
@@ -46,12 +47,11 @@ protected:
     void           onNotify(const QByteArray &value) override;
     void           onCharacteristicRead(const QBluetoothUuid &uuid, const QByteArray &value) override;
     void           onLinkDown() override;
-    int            reconnectDelayMs() const override;
     bool           subscribeAllNotifiable() const override { return true; }
     void           onOtherNotify(const QBluetoothUuid &uuid, const QByteArray &value) override;
 
 private:
-    enum class Step { Idle, Detecting, Activating, Measuring, Streaming };
+    enum class Step { Idle, Detecting, Measuring, Streaming };
 
     void handleFrame(const UbxFramer::Frame &f);
     void collectReplyBytes(const QByteArray &value);
@@ -61,16 +61,12 @@ private:
     void onReplyTimeout();
     void configureAndMeasure();
     void onMeasureTimer();
-    void activatePerformanceMode();
     void finishHandshake();
     void sendCommand(const QByteArray &frame, const char *what);
     static bool takeLogLine(int &budget);
     void logHistogram();
 
-    static constexpr int kMaxActivations       = 2;
     static constexpr int kReplyTimeoutMs       = 2000;
-    static constexpr int kActivateSettleMs     = 500;
-    static constexpr int kActivateReconnectMs  = 45000;
     static constexpr int kMeasureSettleMs      = 1500;  // let the rate switch take effect
     static constexpr int kMeasureWindowMs      = 5000;
     static constexpr double kRateReachedRatio  = 0.8;   // 25 Hz target → ≥ 20 Hz counts
@@ -87,9 +83,6 @@ private:
     UbxFramer m_otherFramer;   // bytes from characteristics other than fd02
 
     Step      m_step = Step::Idle;
-    // Survive a reconnect: they span the activate → 45 s → reconnect cycle.
-    bool      m_awaitingActivationReboot = false;
-    int       m_activationAttempts = 0;
 
     QTimer    m_replyTimer;
     // Raw notify bytes received while a CFG-VALGET reply is awaited. The doc

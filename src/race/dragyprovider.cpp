@@ -36,10 +36,6 @@ DragyProvider::DragyProvider(const QString &deviceNamePrefix, int targetRateHz, 
 
 void DragyProvider::stop()
 {
-    // A user switching integrations mid-configuration abandons the cycle; the
-    // next start() begins from a clean detect.
-    m_awaitingActivationReboot = false;
-    m_activationAttempts = 0;
     BleGpsProviderBase::stop();
     emit statusTextChanged(QString());
 }
@@ -52,12 +48,6 @@ bool DragyProvider::matches(const QBluetoothDeviceInfo &info) const
 
 QBluetoothUuid DragyProvider::serviceUuid() const    { return kPrimaryServiceUuid; }
 QBluetoothUuid DragyProvider::notifyCharUuid() const { return kStreamCharUuid; }
-
-int DragyProvider::reconnectDelayMs() const
-{
-    return m_awaitingActivationReboot ? kActivateReconnectMs
-                                      : BleGpsProviderBase::reconnectDelayMs();
-}
 
 void DragyProvider::onLinkDown()
 {
@@ -81,7 +71,6 @@ void DragyProvider::onReady()
     m_histogramTimer.start();
     m_otherLogLinesLeft = kOtherLogLines;
 
-    m_awaitingActivationReboot = false;
     m_step = Step::Detecting;
     awaitReply();
     sendCommand(DragyCmd::detectPerformanceMode(), "Performance Mode detect");
@@ -253,34 +242,18 @@ void DragyProvider::onMeasureTimer()
     m_measureCounting = false;
     const double hz = m_navCount * 1000.0 / qMax<qint64>(1, m_measureClock.elapsed());
     const QString rate = QString::number(hz, 'f', 1);
-    if (hz >= m_targetRateHz * kRateReachedRatio) {
+    if (hz >= m_targetRateHz * kRateReachedRatio)
         qCInfo(lcRaceBox).noquote() << "Dragy: NAV-PVT at" << rate << "Hz — target"
                                     << m_targetRateHz << "Hz reached";
-        m_activationAttempts = 0;
-        finishHandshake();
-    } else if (m_activationAttempts < kMaxActivations) {
-        qCInfo(lcRaceBox).noquote() << "Dragy: NAV-PVT at" << rate << "Hz, target"
-                                    << m_targetRateHz << "Hz — activating Performance Mode";
-        activatePerformanceMode();
-    } else {
-        qCWarning(lcRaceBox).noquote() << "Dragy: NAV-PVT still at" << rate << "Hz after"
-                                       << m_activationAttempts << "activations — carrying on at that rate";
-        finishHandshake();
-    }
-}
-
-void DragyProvider::activatePerformanceMode()
-{
-    ++m_activationAttempts;
-    m_step = Step::Activating;
-    emit statusTextChanged(QStringLiteral("CONFIGURING"));
-    sendCommand(DragyCmd::activatePerformanceMode(), "Performance Mode activate");
-    qCInfo(lcRaceBox) << "Dragy: disconnecting; reconnect in" << kActivateReconnectMs / 1000 << "s";
-    m_awaitingActivationReboot = true;
-    QTimer::singleShot(kActivateSettleMs, this, [this] {
-        if (m_step == Step::Activating)
-            disconnectDevice();
-    });
+    else
+        // Performance Mode activation (DragyCmd::activatePerformanceMode) is
+        // deliberately not sent automatically: on the bench it never took
+        // effect, and 06 41 writes the receiver's one-time-programmable
+        // memory, which must not be repeated blindly on every boot.
+        qCWarning(lcRaceBox).noquote() << "Dragy: NAV-PVT at" << rate << "Hz, target"
+                                       << m_targetRateHz << "Hz not reached — staying at"
+                                       << rate << "Hz (Performance Mode is not activated automatically)";
+    finishHandshake();
 }
 
 void DragyProvider::finishHandshake()
