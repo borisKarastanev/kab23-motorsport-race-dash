@@ -93,9 +93,17 @@ class DashConfig : public QObject {
 
     // --- GPS integration -----------------------------------------------------
     // Which GPS integration runs: "racebox", "dragy" or "none". Set from
-    // Settings → Integrations (through GpsIntegrationManager). "none" is stored
-    // literally — an empty value would read back as missing and silently
-    // re-enable the RaceBox default.
+    // Settings → Integrations (through GpsIntegrationManager), persisted on
+    // every change.
+    //
+    // Two defaults, on purpose:
+    //   - Brand-new device: the generated dashboard.conf says "none", so both
+    //     Integrations toggles start off.
+    //   - Existing config with no [Gps] key (a car upgraded from before GPS
+    //     integrations were switchable): falls back to m_gpsIntegration =
+    //     "racebox", so it keeps running the RaceBox it always ran.
+    // "none" is stored literally: an empty value would read back as missing
+    // and hit the RaceBox fallback.
     Q_PROPERTY(QString gpsIntegration READ gpsIntegration WRITE setGpsIntegration NOTIFY gpsIntegrationChanged)
 
     // --- Dragy BLE -----------------------------------------------------------
@@ -282,7 +290,7 @@ private:
     double  m_oilDangerTemp      = 135.0;
 
     QString m_raceBoxDeviceName = "RaceBox Mini";
-    QString m_gpsIntegration    = "racebox";
+    QString m_gpsIntegration    = "racebox"; // fallback for pre-existing configs only — see Q_PROPERTY
     QString m_dragyDeviceName   = "DRGLT";
     int     m_dragyRateHz       = 25;
 

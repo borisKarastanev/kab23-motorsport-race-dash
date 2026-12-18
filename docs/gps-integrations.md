@@ -7,6 +7,16 @@ with its name on the left and a toggle on the right. Turning one on turns the
 other off. The choice is stored as `[Gps] Integration` (`racebox` / `dragy` /
 `none`) in `dashboard.conf`.
 
+Defaults:
+
+- **Brand-new device** (no `dashboard.conf` yet): both toggles off
+  (`Integration = none` in the generated config). No GPS is scanned for until
+  one is switched on.
+- **Existing config without `[Gps]`** (a car upgraded from before this
+  setting): RaceBox on, as before.
+
+Any toggle change is saved straight away and kept across restarts.
+
 ## What the dash uses GPS for
 
 | Data | Used by |
@@ -59,7 +69,7 @@ run.
 
 ```ini
 [Gps]
-Integration = racebox     ; racebox | dragy | none
+Integration = none        ; racebox | dragy | none (new devices: none)
 
 [Dragy]
 DeviceName = DRGLT        ; BLE name prefix
