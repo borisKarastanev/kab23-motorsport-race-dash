@@ -286,10 +286,22 @@ bool BleGpsProviderBase::writeCharacteristic(const QBluetoothUuid &charUuid, con
     const auto mode = (ch.properties() & QLowEnergyCharacteristic::Write)
         ? QLowEnergyService::WriteWithResponse
         : QLowEnergyService::WriteWithoutResponse;
-    // ATT write payload = MTU - 3 (opcode + handle). 23 is the BLE default MTU.
-    const int chunk = qMax(20, (m_ctrl->mtu() > 0 ? m_ctrl->mtu() : 23) - 3);
-    for (int i = 0; i < data.size(); i += chunk)
-        m_service->writeCharacteristic(ch, data.mid(i, chunk), mode);
+    // One command = one write. Devices like the Dragy parse each write as a
+    // whole command, so splitting one across writes makes it unreadable (seen
+    // on the bench: every command ignored). A write-with-response longer than
+    // one ATT packet is sent by BlueZ as a long (prepared) write, up to 512
+    // bytes, so it never needs splitting here.
+    //
+    // Only a write-without-response must fit one packet. Split that only when
+    // the MTU is actually known: the BlueZ D-Bus backend reports -1, and
+    // guessing the 23-byte minimum would split needlessly.
+    const int mtu = m_ctrl->mtu();
+    if (mode == QLowEnergyService::WriteWithoutResponse && mtu > 3 && data.size() > mtu - 3) {
+        for (int i = 0; i < data.size(); i += mtu - 3)
+            m_service->writeCharacteristic(ch, data.mid(i, mtu - 3), mode);
+        return true;
+    }
+    m_service->writeCharacteristic(ch, data, mode);
     return true;
 }
 

@@ -93,7 +93,9 @@ journalctl -u bmw-e46-dash -f | grep dash.racebox
 2. Expect `Dragy: Performance Mode reply …` (or `no Performance Mode reply`),
    then on first use the activation, a 45 s gap and a reconnect.
 3. Expect `Four-GNSS`, `rate read`, `rate … Hz → setting 25 Hz` (or `already
-   25 Hz`), then `Dragy: streaming`.
+   25 Hz`), then `Dragy: streaming`. `command accepted (ACK-ACK) for 06/8a`
+   lines confirm the device took a configuration command; `ACK-NAK` or
+   `GATT error` lines mean it did not.
 4. `Dragy UBX frames last 30 s: 01/07:750 …` confirms NAV-PVT at about 25 Hz.
    Other class/IDs listed there are messages the device also sends; they are
    ignored. If `01/07` is missing, the device streams something else and the

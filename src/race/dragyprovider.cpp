@@ -143,8 +143,17 @@ void DragyProvider::handleFrame(const UbxFramer::Frame &f)
         return;
     }
 
-    if (f.cls == Ubx::kClsAck && f.id == Ubx::kIdNak) {
-        qCWarning(lcRaceBox) << "Dragy: command rejected (ACK-NAK)" << f.payload.toHex(' ');
+    if (f.cls == Ubx::kClsAck) {
+        // Payload = class/id of the command being answered, e.g. 06/8a for
+        // CFG-VALSET — tells the bench log exactly which commands landed.
+        const QString what = f.payload.size() >= 2
+            ? QStringLiteral("%1/%2").arg(quint8(f.payload[0]), 2, 16, QLatin1Char('0'))
+                                     .arg(quint8(f.payload[1]), 2, 16, QLatin1Char('0'))
+            : QString::fromLatin1(f.payload.toHex(' '));
+        if (f.id == Ubx::kIdNak)
+            qCWarning(lcRaceBox).noquote() << "Dragy: command rejected (ACK-NAK) for" << what;
+        else if (f.id == Ubx::kIdAck)
+            qCInfo(lcRaceBox).noquote() << "Dragy: command accepted (ACK-ACK) for" << what;
         return;
     }
 
