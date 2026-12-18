@@ -11,11 +11,15 @@ namespace {
 // 0xFF/0x01 frame with header and checksum.
 QByteArray raceBoxDocPacket()
 {
+    // One row per line of the doc's hex dump (16 bytes each), so it can be
+    // checked against the doc by eye.
     return QByteArray::fromHex(
-        "B562FF015000A0E70C07E607010A0833083719000000"
-        "2AAD4D0E0301EA0BC693E10D3B376F19618C09000F01"
-        "09009C0300002C070000230000000000000000D00000"
-        "0088A9DD002C010059FDFF7100CE032FFF5600FCFF06DB");
+        "B562FF015000A0E70C07E607010A0833"
+        "0837190000002AAD4D0E0301EA0BC693"
+        "E10D3B376F19618C09000F0109009C03"
+        "00002C0700002300000000000000D000"
+        "000088A9DD002C010059FDFF7100CE03"
+        "2FFF5600FCFF06DB");
 }
 
 template <typename T>
