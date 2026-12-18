@@ -61,9 +61,17 @@ Any toggle change is saved straight away and kept across restarts.
    (10/20/25, default 25).
 4. Wait 1.5 s, then count NAV-PVT for 5 s. At ≥ 80 % of the target rate the
    handshake is done.
-5. Below that: write the Performance Mode activation, wait 0.5 s, disconnect,
-   wait 45 s, reconnect, and start again. After 2 activations the dash
-   carries on at the rate the device gives.
+5. Below that: log a warning and carry on at the rate the device gives. The
+   doc's Performance Mode activation (`06 41`, then a 45 s disconnect) is
+   **not** sent automatically: on the bench (2026-12-18) it never took
+   effect, and `06 41` writes the receiver's one-time-programmable memory,
+   which must not be repeated on every boot.
+
+Bench findings so far (Dragy Pro, firmware in the `device info:` log line):
+no reply, ACK or NAK to any documented command on any characteristic; the
+receiver stays at 10 Hz (NAV-PVT iTOW steps of 100 ms). `fd04` notifies
+`00 <battery %> <mV, BE16> …`. The undocumented `fd05` sends 16-byte records
+that look like accelerometer + gyro data (≈ 4096 LSB/g at rest) — not used yet.
 
 NAV-PVT samples are forwarded throughout. GPS works at 10 Hz while steps 2–5
 run.
@@ -99,8 +107,8 @@ journalctl -u bmw-e46-dash -f | grep dash.racebox
    reply …` or `no Performance Mode reply within 2 s`. Informational only:
    the first bench run never got a reply on fd02.
 3. `Four-GNSS`, `rate set 25 Hz`, then after ~6.5 s `NAV-PVT at <x> Hz`.
-   At ≥ 20 Hz: `target 25 Hz reached`, `streaming`. Below: activation, a 45 s
-   gap, a reconnect and another measurement (at most 2 activations per run).
+   At ≥ 20 Hz: `target 25 Hz reached`; below, a `not reached` warning. Then
+   `streaming` either way. Also a `device info:` line (model, firmware).
    `ACK-ACK for 06/8a` lines confirm a configuration command was taken.
 4. Diagnostics to send back when something is off: `Dragy fd02 raw:` (3 s
    after each command), `Dragy notify on …` (other characteristics),
