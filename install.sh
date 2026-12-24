@@ -524,7 +524,8 @@ step "Display selection and orientation (optional)"
 #      panel's connector in cmdline.txt, which Plymouth and fbcon honour.
 #      eglfs ignores it, so it never double-rotates the dashboard.
 #
-# DASH_ROTATION=0 removes both. The splash change needs a reboot.
+# DASH_ROTATION=0 removes both. The splash change needs a reboot. The drop-ins
+# are picked up by the daemon-reload in install_dash_service (final step).
 
 # --- display helpers (sourced by tests/sh/tst_install_display.sh) ---
 DRM_DIR=/sys/class/drm
@@ -545,11 +546,14 @@ connected_connector() {
     return 1
 }
 
-# The DRM connector of the screen in use: HDMI once the DFR0506 is selected
-# (assuming the Pi's first port if it isn't plugged in), else DSI preferred.
+# The connected HDMI port, or the Pi's first one if nothing is plugged in.
+hdmi_connector() { connected_connector HDMI-A || echo HDMI-A-1; }
+
+# The DRM connector of the screen in use: HDMI once the DFR0506 is selected,
+# else DSI preferred.
 display_connector() {
     if [ -f "$SCREEN_DROPIN" ]; then
-        connected_connector HDMI-A || echo HDMI-A-1
+        hdmi_connector
     else
         connected_connector DSI || connected_connector '*'
     fi
@@ -558,15 +562,15 @@ display_connector() {
 # $1 = panel_orientation value, or empty to remove. Replaces any earlier
 # video=<connector>: token (ours or hand-added), so reruns never stack them.
 set_splash_orientation() {
-    local conn mode tok
+    local conn mode tok rate=@60
     [ -f "$CMDLINE" ] || { echo "WARNING: $CMDLINE not found — splash orientation not set"; return 0; }
     conn=$(display_connector) || { echo "WARNING: no connected display found — splash orientation not set"; return 0; }
     sudo sed -i -E "1 s/[[:space:]]*video=${conn}:[^[:space:]]*//g" "$CMDLINE"
     [ -n "$1" ] || { echo "    (splash orientation removed for $conn)"; return 0; }
     mode=$(head -n1 "$DRM_DIR"/card*-"$conn"/modes 2> /dev/null || true)
     # HDMI panels keep their own refresh rate (the DFR0506 isn't a 60 Hz panel).
-    case "$conn" in HDMI-*) ;; *) mode="${mode:+${mode}@60}" ;; esac
-    tok="video=${conn}:${mode:+${mode},}panel_orientation=$1"
+    case "$conn" in HDMI-*) rate= ;; esac
+    tok="video=${conn}:${mode:+${mode}${rate},}panel_orientation=$1"
     sudo sed -i "1 s|\$| $tok|" "$CMDLINE"
     echo "    (splash: $tok)"
 }
@@ -591,10 +595,9 @@ apply_display() {
                 DASH_ROTATION="${DASH_ROTATION:-$(sed -n 's/^Environment=DASH_ROTATION=//p' "$ROT_DROPIN")}"
             fi
             clear_rotation
-            conn=$(connected_connector HDMI-A) || {
-                conn=HDMI-A-1
-                echo "WARNING: no HDMI screen detected — assuming $conn (the port next to USB-C)"
-            }
+            conn=$(hdmi_connector)
+            connected_connector HDMI-A > /dev/null \
+                || echo "WARNING: no HDMI screen detected — assuming $conn (the port next to USB-C)"
             sudo mkdir -p "$DROPIN_DIR" "$(dirname "$KMS_CONFIG")"
             # Qt names the connector HDMI-A-1 "HDMI1". primary puts the dashboard
             # there, and virtualIndex 0 maps touch there, even if a DSI panel is
@@ -604,7 +607,6 @@ apply_display() {
                 | sudo tee "$KMS_CONFIG" > /dev/null
             printf '[Service]\nEnvironment=QT_QPA_EGLFS_KMS_CONFIG=%s\n' "$KMS_CONFIG" \
                 | sudo tee "$SCREEN_DROPIN" > /dev/null
-            sudo systemctl daemon-reload
             echo "    (display: DFR0506 on $conn)" ;;
         default)
             # Only when leaving the DFR0506: on a DSI device this must not
@@ -612,7 +614,6 @@ apply_display() {
             if [ -f "$SCREEN_DROPIN" ]; then
                 clear_rotation
                 sudo rm -f "$SCREEN_DROPIN" "$KMS_CONFIG"
-                sudo systemctl daemon-reload
             fi
             echo "    (display: default)" ;;
         "")
@@ -628,7 +629,6 @@ apply_rotation() {
             sudo mkdir -p "$DROPIN_DIR"
             printf '[Service]\nEnvironment=DASH_ROTATION=%s\n' "$DASH_ROTATION" \
                 | sudo tee "$ROT_DROPIN" > /dev/null
-            sudo systemctl daemon-reload
             echo "    (rotation $DASH_ROTATION written to $ROT_DROPIN)"
             case "$DASH_ROTATION" in
                 90)  set_splash_orientation right_side_up ;;
@@ -637,7 +637,6 @@ apply_rotation() {
             esac ;;
         0)
             sudo rm -f "$ROT_DROPIN"
-            sudo systemctl daemon-reload
             echo "    (rotation drop-in removed)"
             set_splash_orientation "" ;;
         "")

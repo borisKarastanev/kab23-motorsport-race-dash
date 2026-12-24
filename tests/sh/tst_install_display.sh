@@ -3,30 +3,23 @@
 #
 # Usage: tst_install_display.sh <repo-root>
 # Sources only the marked "display helpers" block of install.sh and points its
-# paths at a temp dir; sudo and systemctl are stubbed, so nothing privileged runs.
+# paths at a temp dir; sudo is stubbed, so nothing privileged runs.
 
 set -u
 
 REPO="${1:?usage: $0 <repo-root>}"
 INSTALL_SH="$REPO/install.sh"
 
-failures=0
-pass()   { echo "PASS: $1"; }
-fail()   { echo "FAIL: $1"; failures=$((failures + 1)); }
-check()  { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 HELPERS="$WORK/helpers.sh"
-sed -n '/^# --- display helpers/,/^# --- end display helpers ---$/p' "$INSTALL_SH" > "$HELPERS"
-if ! grep -q '^apply_display()' "$HELPERS"; then
-    echo "FAIL: could not extract the display helpers block from install.sh"
-    exit 1
-fi
+extract_helpers "$INSTALL_SH" display apply_display "$HELPERS"
 
-sudo()      { "$@"; }
-systemctl() { :; }
+sudo() { "$@"; }
 # BSD sed (macOS dev machines) needs an argument to -i.
 if ! sed --version > /dev/null 2>&1; then
     sed() { if [ "${1:-}" = -i ]; then shift; command sed -i '' "$@"; else command sed "$@"; fi; }
@@ -122,7 +115,6 @@ check "rotation 0 clears the splash token"      cmdline_is "$BASE"
 connector HDMI-A-2 disconnected
 
 # ── back to Touch Display 2 ─────────────────────────────────────────
-connector HDMI-A-1 disconnected
 run default 270
 check "default removes the DFR0506 drop-in"     absent "$SCREEN_DROPIN"
 check "default removes the KMS config"          absent "$KMS_CONFIG"
@@ -144,9 +136,4 @@ run dfr9999 45
 check "unknown values warn"                     test "$(grep -c '^WARNING' "$WORK/out")" -eq 2
 check "unknown values change nothing"           test ! -e "$DROPIN_DIR" -a "$(cat "$CMDLINE")" = "$BASE"
 
-echo
-if [ "$failures" -gt 0 ]; then
-    echo "$failures check(s) failed"
-    exit 1
-fi
-echo "all checks passed"
+finish

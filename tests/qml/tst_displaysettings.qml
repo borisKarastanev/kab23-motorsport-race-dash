@@ -27,18 +27,10 @@ TestCase {
         displayModel.hasBacklight = true
     }
 
-    function findHint(page) {
-        const col = page.children[0]
-        for (let i = 0; i < col.children.length; i++)
-            if (col.children[i].text !== undefined && col.children[i].wrapMode !== undefined)
-                return col.children[i]
-        return null
-    }
-
     function test_sliderOnlyWithSoftwareBacklight() {
         const page = createTemporaryObject(pageComp, null)
         const slider = findSlider(page)
-        const hint = findHint(page)
+        const hint = findChild(page, "brightnessHint")
         verify(hint !== null)
         compare(slider.visible, true)
         compare(hint.visible, false)

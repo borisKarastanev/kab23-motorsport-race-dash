@@ -28,7 +28,8 @@ Reboot afterwards. The choice is remembered: in-app updates don't change it.
   that. If `vcgencmd get_throttled` isn't `0x0` or touch is unreliable, give
   the panel its own 5 V supply while keeping the USB data connection to the Pi.
 - **Brightness:** the control on the back of the panel. Settings → Display has
-  no slider for it.
+  no slider for it. If a slider does appear, an official panel is still
+  attached and the slider dims that one.
 - **Refresh rate:** DFRobot specifies 43 Hz and advises against 60 Hz, so the
   installer selects only the resolution and leaves the timing to the panel.
 - Don't add the `hdmi_cvt` / `hdmi_mode` lines from DFRobot's wiki to

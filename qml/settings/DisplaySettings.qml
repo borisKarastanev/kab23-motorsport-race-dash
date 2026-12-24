@@ -61,6 +61,7 @@ Item {
         // HDMI panels (e.g. the DFR0506) have no software backlight, only a
         // control on the panel itself.
         Text {
+            objectName: "brightnessHint"
             visible: !displayModel.hasBacklight
             Layout.fillWidth: true
             Layout.topMargin: 8
