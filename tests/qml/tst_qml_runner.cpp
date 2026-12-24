@@ -13,7 +13,8 @@
 class MockDisplayModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(int  brightness   READ brightness   WRITE setBrightness NOTIFY brightnessChanged)
-    Q_PROPERTY(bool hasBacklight READ hasBacklight CONSTANT)
+    // Writable here only, so tests can stand in for a panel without a backlight.
+    Q_PROPERTY(bool hasBacklight MEMBER m_hasBacklight NOTIFY hasBacklightChanged)
 
 public:
     explicit MockDisplayModel(QObject *parent = nullptr) : QObject(parent) {}
@@ -26,13 +27,14 @@ public:
         m_brightness = v;
         emit brightnessChanged();
     }
-    bool hasBacklight() const { return true; }
 
 signals:
     void brightnessChanged();
+    void hasBacklightChanged();
 
 private:
     int m_brightness = 50;
+    bool m_hasBacklight = true;
 };
 
 class Setup : public QObject {

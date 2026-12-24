@@ -11,12 +11,14 @@ Item {
         spacing: 12
 
         StatRow {
+            visible: displayModel.hasBacklight
             label: "BRIGHTNESS"
             value: displayModel.brightness + " %"
         }
 
         Slider {
             id: brightnessSlider
+            visible: displayModel.hasBacklight
             Layout.fillWidth: true
             Layout.topMargin: 20
             Layout.leftMargin: 4
@@ -56,13 +58,15 @@ Item {
             }
         }
 
+        // HDMI panels (e.g. the DFR0506) have no software backlight, only a
+        // control on the panel itself.
         Text {
             visible: !displayModel.hasBacklight
             Layout.fillWidth: true
             Layout.topMargin: 8
-            text: "NO BACKLIGHT DETECTED ON THIS DEVICE — SETTING PERSISTS BUT HAS NO EFFECT HERE"
-            color: "#555555"
-            font.pixelSize: 9
+            text: "ADJUST BRIGHTNESS WITH THE CONTROL ON THE BACK OF THE SCREEN"
+            color: "#888888"
+            font.pixelSize: 12
             font.family: "monospace"
             wrapMode: Text.Wrap
         }
