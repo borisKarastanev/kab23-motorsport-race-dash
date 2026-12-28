@@ -9,7 +9,7 @@
 #include "src/can/candatamodel.h"
 #include "src/cloud/cloudconfig.h"
 #include "src/cloud/mockcloudclient.h"
-#include "src/race/raceboxdata.h"
+#include "src/race/gpsdata.h"
 #include "src/race/raceboxmodel.h"
 #include "src/race/trackmodel.h"
 #include "src/cloud/uplinkmodel.h"
@@ -23,9 +23,9 @@ constexpr double kGateLat  = 51.0;
 constexpr double kGateLonA = -0.001;
 constexpr double kGateLonB =  0.001;
 
-RaceBoxData makeFix(double lat, double lon, int speedMmS = 16667 /* ~60 km/h */)
+GpsData makeFix(double lat, double lon, int speedMmS = 16667 /* ~60 km/h */)
 {
-    RaceBoxData d{};
+    GpsData d{};
     d.fixStatus = 3;
     d.fixFlags  = 0x01;
     d.numSvs    = 8;
