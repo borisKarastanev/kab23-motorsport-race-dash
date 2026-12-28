@@ -352,7 +352,7 @@ sudo systemctl enable "$CAN_SERVICE"
 # expected — udev creates that unit only when the USB2CAN adapter is plugged in.
 
 step "Configuring clean console boot (kiosk display)"
-# The dashboard drives the DSI panel directly through Qt eglfs (bare KMS), so it
+# The dashboard drives the panel directly through Qt eglfs (bare KMS), so it
 # must be the sole DRM master. Two things otherwise fight it for the screen:
 #   1. The graphical desktop (labwc/Wayland). If the Pi boots to desktop, the
 #      compositor holds DRM master and every eglfs page flip is denied
@@ -500,11 +500,22 @@ sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer man-db.time
 sudo systemctl disable --now ModemManager.service triggerhappy.service 2>/dev/null || true
 sudo systemctl disable --now dphys-swapfile.service rpi-eeprom-update.service 2>/dev/null || true
 
-step "Display orientation (optional)"
-# Panels that are natively portrait (e.g. the Raspberry Pi Touch Display 2,
-# 720x1280) need rotating to landscape, and any panel may be mounted upside
-# down. Opt in with DASH_ROTATION=90|180|270, clockwise (e.g.
-# `DASH_ROTATION=270 ./install.sh`). Two things are set from it:
+step "Display selection and orientation (optional)"
+# See docs/displays.md. Two opt-in variables, both remembered across updates:
+# in-app updates run this script without them, which changes nothing.
+#
+# DASH_DISPLAY=dfr0506 — DFRobot DFR0506 (7" HDMI, native landscape 1024x600).
+#   Selects 1024x600 in a Qt KMS config, loaded by its own systemd drop-in. No
+#   refresh rate is given on purpose: the panel is specified at 43 Hz, not 60,
+#   so its own (EDID) timing must be used. DFRobot's hdmi_cvt/hdmi_mode lines
+#   for config.txt are ignored by the KMS driver, so they aren't written.
+# DASH_DISPLAY=default — back to an official DSI panel.
+#   Switching screens drops the previous screen's rotation; pass DASH_ROTATION
+#   as well if the new one needs it.
+#
+# DASH_ROTATION=90|180|270 (clockwise) — for panels that are natively portrait
+# (e.g. the Raspberry Pi Touch Display 2, 720x1280) or mounted upside down, e.g.
+# `DASH_ROTATION=270 ./install.sh`. Two things are set from it:
 #
 #   1. The dashboard: a systemd drop-in passing DASH_ROTATION to the app,
 #      which rotates its own Qt Quick scene (QT_QPA_EGLFS_ROTATION would not:
@@ -513,16 +524,20 @@ step "Display orientation (optional)"
 #      panel's connector in cmdline.txt, which Plymouth and fbcon honour.
 #      eglfs ignores it, so it never double-rotates the dashboard.
 #
-# Both survive later updates: install_dash_service only rewrites the main
-# unit, and in-app updates run this script without the variable, which leaves
-# them untouched. DASH_ROTATION=0 removes both. The splash change needs a reboot.
-ROT_DROPIN_DIR=/etc/systemd/system/$DASH_SERVICE.d
-ROT_DROPIN="$ROT_DROPIN_DIR/display.conf"
+# DASH_ROTATION=0 removes both. The splash change needs a reboot. The drop-ins
+# are picked up by the daemon-reload in install_dash_service (final step).
 
-# The connected display's DRM connector name (e.g. DSI-1), DSI preferred.
-display_connector() {
+# --- display helpers (sourced by tests/sh/tst_install_display.sh) ---
+DRM_DIR=/sys/class/drm
+DROPIN_DIR=/etc/systemd/system/$DASH_SERVICE.d
+ROT_DROPIN="$DROPIN_DIR/display.conf"
+SCREEN_DROPIN="$DROPIN_DIR/screen.conf"
+KMS_CONFIG=/etc/race-dash/kms-dfr0506.json
+
+# First connected DRM connector of type $1 (DSI, HDMI-A, or * for any), e.g. DSI-1.
+connected_connector() {
     local s name
-    for s in /sys/class/drm/card*-DSI-*/status /sys/class/drm/card*-*/status; do
+    for s in "$DRM_DIR"/card*-$1-*/status; do
         [ -f "$s" ] && [ "$(cat "$s")" = connected ] || continue
         name=$(basename "$(dirname "$s")")
         echo "${name#card*-}"
@@ -531,42 +546,110 @@ display_connector() {
     return 1
 }
 
+# The connected HDMI port, or the Pi's first one if nothing is plugged in.
+hdmi_connector() { connected_connector HDMI-A || echo HDMI-A-1; }
+
+# The DRM connector of the screen in use: HDMI once the DFR0506 is selected,
+# else DSI preferred.
+display_connector() {
+    if [ -f "$SCREEN_DROPIN" ]; then
+        hdmi_connector
+    else
+        connected_connector DSI || connected_connector '*'
+    fi
+}
+
 # $1 = panel_orientation value, or empty to remove. Replaces any earlier
 # video=<connector>: token (ours or hand-added), so reruns never stack them.
 set_splash_orientation() {
-    local conn mode tok
+    local conn mode tok rate=@60
     [ -f "$CMDLINE" ] || { echo "WARNING: $CMDLINE not found — splash orientation not set"; return 0; }
     conn=$(display_connector) || { echo "WARNING: no connected display found — splash orientation not set"; return 0; }
     sudo sed -i -E "1 s/[[:space:]]*video=${conn}:[^[:space:]]*//g" "$CMDLINE"
     [ -n "$1" ] || { echo "    (splash orientation removed for $conn)"; return 0; }
-    mode=$(head -n1 /sys/class/drm/card*-"$conn"/modes 2> /dev/null || true)
-    tok="video=${conn}:${mode:+${mode}@60,}panel_orientation=$1"
+    mode=$(head -n1 "$DRM_DIR"/card*-"$conn"/modes 2> /dev/null || true)
+    # HDMI panels keep their own refresh rate (the DFR0506 isn't a 60 Hz panel).
+    case "$conn" in HDMI-*) rate= ;; esac
+    tok="video=${conn}:${mode:+${mode}${rate},}panel_orientation=$1"
     sudo sed -i "1 s|\$| $tok|" "$CMDLINE"
     echo "    (splash: $tok)"
 }
 
-case "${DASH_ROTATION:-}" in
-    90|180|270)
-        sudo mkdir -p "$ROT_DROPIN_DIR"
-        printf '[Service]\nEnvironment=DASH_ROTATION=%s\n' "$DASH_ROTATION" \
-            | sudo tee "$ROT_DROPIN" > /dev/null
-        sudo systemctl daemon-reload
-        echo "    (rotation $DASH_ROTATION written to $ROT_DROPIN)"
-        case "$DASH_ROTATION" in
-            90)  set_splash_orientation right_side_up ;;
-            180) set_splash_orientation upside_down ;;
-            270) set_splash_orientation left_side_up ;;
-        esac ;;
-    0)
-        sudo rm -f "$ROT_DROPIN"
-        sudo systemctl daemon-reload
-        echo "    (rotation drop-in removed)"
-        set_splash_orientation "" ;;
-    "")
-        echo "    (DASH_ROTATION not set — leaving display orientation unchanged)" ;;
-    *)
-        echo "WARNING: DASH_ROTATION must be 0, 90, 180 or 270 (got '$DASH_ROTATION') — ignored." ;;
-esac
+# Forget the previous screen's rotation. Works on every connector, since that
+# screen may already be unplugged; video= tokens without an orientation are
+# not ours and stay.
+clear_rotation() {
+    sudo rm -f "$ROT_DROPIN"
+    [ -f "$CMDLINE" ] || return 0
+    sudo sed -i -E '1 s/[[:space:]]*video=[^[:space:]]*panel_orientation=[^[:space:]]*//g' "$CMDLINE"
+}
+
+apply_display() {
+    local conn
+    case "${DASH_DISPLAY:-}" in
+        dfr0506)
+            # Already on this screen (a rerun, or the cable moved to the other
+            # port): keep its rotation by having apply_rotation write it again,
+            # which also moves the splash hint to the port now in use.
+            if [ -f "$SCREEN_DROPIN" ] && [ -f "$ROT_DROPIN" ]; then
+                DASH_ROTATION="${DASH_ROTATION:-$(sed -n 's/^Environment=DASH_ROTATION=//p' "$ROT_DROPIN")}"
+            fi
+            clear_rotation
+            conn=$(hdmi_connector)
+            connected_connector HDMI-A > /dev/null \
+                || echo "WARNING: no HDMI screen detected — assuming $conn (the port next to USB-C)"
+            sudo mkdir -p "$DROPIN_DIR" "$(dirname "$KMS_CONFIG")"
+            # Qt names the connector HDMI-A-1 "HDMI1". primary puts the dashboard
+            # there, and virtualIndex 0 maps touch there, even if a DSI panel is
+            # still attached. That panel isn't turned off: it stays the fallback
+            # if HDMI is unplugged.
+            printf '{ "outputs": [ { "name": "HDMI%s", "mode": "1024x600", "primary": true, "virtualIndex": 0 } ] }\n' "${conn##*-}" \
+                | sudo tee "$KMS_CONFIG" > /dev/null
+            printf '[Service]\nEnvironment=QT_QPA_EGLFS_KMS_CONFIG=%s\n' "$KMS_CONFIG" \
+                | sudo tee "$SCREEN_DROPIN" > /dev/null
+            echo "    (display: DFR0506 on $conn)" ;;
+        default)
+            # Only when leaving the DFR0506: on a DSI device this must not
+            # disturb the rotation already set up.
+            if [ -f "$SCREEN_DROPIN" ]; then
+                clear_rotation
+                sudo rm -f "$SCREEN_DROPIN" "$KMS_CONFIG"
+            fi
+            echo "    (display: default)" ;;
+        "")
+            echo "    (DASH_DISPLAY not set — leaving display selection unchanged)" ;;
+        *)
+            echo "WARNING: DASH_DISPLAY must be dfr0506 or default (got '$DASH_DISPLAY') — ignored." ;;
+    esac
+}
+
+apply_rotation() {
+    case "${DASH_ROTATION:-}" in
+        90|180|270)
+            sudo mkdir -p "$DROPIN_DIR"
+            printf '[Service]\nEnvironment=DASH_ROTATION=%s\n' "$DASH_ROTATION" \
+                | sudo tee "$ROT_DROPIN" > /dev/null
+            echo "    (rotation $DASH_ROTATION written to $ROT_DROPIN)"
+            case "$DASH_ROTATION" in
+                90)  set_splash_orientation right_side_up ;;
+                180) set_splash_orientation upside_down ;;
+                270) set_splash_orientation left_side_up ;;
+            esac ;;
+        0)
+            sudo rm -f "$ROT_DROPIN"
+            echo "    (rotation drop-in removed)"
+            set_splash_orientation "" ;;
+        "")
+            echo "    (DASH_ROTATION not set — no rotation change requested)" ;;
+        *)
+            echo "WARNING: DASH_ROTATION must be 0, 90, 180 or 270 (got '$DASH_ROTATION') — ignored." ;;
+    esac
+}
+# --- end display helpers ---
+
+# Display first: the rotation's splash hint goes to the selected screen.
+apply_display
+apply_rotation
 
 step "Installing XDG autostart (desktop/Wayland/X11 mode)"
 # NOTE: console boot is enforced above, so this desktop-session autostart is

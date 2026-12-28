@@ -61,6 +61,10 @@ set_tests_properties(tst_updatemodel PROPERTIES ENVIRONMENT "${DASH_TEST_ENV}")
 add_test(NAME tst_install_promote
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/sh/tst_install_promote.sh ${APP_SRC_DIR})
 
+# ── install.sh display selection / rotation (shell, same sandboxing) ──
+add_test(NAME tst_install_display
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/sh/tst_install_display.sh ${APP_SRC_DIR})
+
 # ── trackmodel: filtering + finish-line fallback ──────────────────────
 # Uses QStandardPaths::setTestModeEnabled() (see tst_trackmodel.cpp) to sandbox
 # AppPaths-backed persistence away from the real user's data directory.

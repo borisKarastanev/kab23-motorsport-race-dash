@@ -23,6 +23,23 @@ TestCase {
         return null
     }
 
+    function cleanup() {
+        displayModel.hasBacklight = true
+    }
+
+    function test_sliderOnlyWithSoftwareBacklight() {
+        const page = createTemporaryObject(pageComp, null)
+        const slider = findSlider(page)
+        const hint = findChild(page, "brightnessHint")
+        verify(hint !== null)
+        compare(slider.visible, true)
+        compare(hint.visible, false)
+
+        displayModel.hasBacklight = false
+        compare(slider.visible, false)
+        compare(hint.visible, true)
+    }
+
     function test_sliderRangeAndBindsFromModel() {
         displayModel.brightness = 55
         const page = createTemporaryObject(pageComp, null)

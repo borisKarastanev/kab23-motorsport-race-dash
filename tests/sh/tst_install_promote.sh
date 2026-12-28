@@ -13,22 +13,15 @@ REPO="${1:?usage: $0 <repo-root>}"
 INSTALL_SH="$REPO/install.sh"
 SERVICE="$REPO/systemd/bmw-e46-dash.service"
 
-failures=0
-pass()   { echo "PASS: $1"; }
-fail()   { echo "FAIL: $1"; failures=$((failures + 1)); }
-check()  { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
-refute() { local d="$1"; shift; if "$@" 2>/dev/null; then fail "$d"; else pass "$d"; fi; }
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
 inode()  { ls -i "$1" | awk '{print $1}'; }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 HELPERS="$WORK/helpers.sh"
-sed -n '/^# --- deploy helpers/,/^# --- end deploy helpers ---$/p' "$INSTALL_SH" > "$HELPERS"
-if ! grep -q '^promote_binary()' "$HELPERS"; then
-    echo "FAIL: could not extract the deploy helpers block from install.sh"
-    exit 1
-fi
+extract_helpers "$INSTALL_SH" deploy promote_binary "$HELPERS"
 
 # Fresh fake repo; the helpers derive BUILD_BIN/DASH_BIN from these.
 REPO_DIR="$WORK/repo"
@@ -92,9 +85,4 @@ refute "the deployed binary's dir is never wiped"  grep -qE 'rm -rf "?\$(REPO_DI
 check  "service ExecStart launches bin/"           grep -q '^ExecStart=@INSTALL_DIR@/bin/bmw-e46-dash' "$SERVICE"
 check  "XDG autostart launches \$DASH_BIN"         grep -q '^Exec=\$DASH_BIN --kiosk' "$INSTALL_SH"
 
-echo
-if [ "$failures" -gt 0 ]; then
-    echo "$failures check(s) failed"
-    exit 1
-fi
-echo "all checks passed"
+finish
