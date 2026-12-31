@@ -18,7 +18,9 @@
 // the decoder (AnalogModel), the mock provider and the tests all share one
 // definition — the same role src/core/canscaling.h plays for PT-CAN.
 //
-// Line format (ASCII, 115200 8N1, 20 Hz, '\n' terminated):
+// The bridge sends nothing until the host asks with '?', and stops 2 s after the
+// last request (the provider repeats it). Line format (ASCII, 115200 8N1, 20 Hz,
+// '\n' terminated):
 //
 //     A,<seq>,<vcc_mV>,<c0>,<c1>,<c2>,<c3>,<c4>,<c5>*<XX>
 //

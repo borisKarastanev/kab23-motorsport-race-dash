@@ -3,6 +3,7 @@
 
 #include <QFileInfo>
 #include <QSerialPortInfo>
+#include <QSignalBlocker>
 
 namespace {
 // Genuine Arduino boards (two vendor IDs over the years) — unambiguous.
@@ -33,14 +34,16 @@ ArduinoAnalogProvider::ArduinoAnalogProvider(const QString &portOverride, QObjec
     m_watchdog.setInterval(250);
     connect(&m_watchdog, &QTimer::timeout, this, &ArduinoAnalogProvider::onWatchdog);
 
+    m_requestTimer.setInterval(kRequestMs);
+    connect(&m_requestTimer, &QTimer::timeout, this, &ArduinoAnalogProvider::sendRequest);
+
     connect(&m_port, &QSerialPort::readyRead, this, &ArduinoAnalogProvider::onReadyRead);
     connect(&m_port, &QSerialPort::errorOccurred, this, &ArduinoAnalogProvider::onError);
 }
 
 ArduinoAnalogProvider::~ArduinoAnalogProvider()
 {
-    if (m_port.isOpen())
-        m_port.close();
+    releasePort();
 }
 
 void ArduinoAnalogProvider::start()
@@ -120,7 +123,7 @@ void ArduinoAnalogProvider::tryOpen()
     m_port.setParity(QSerialPort::NoParity);
     m_port.setStopBits(QSerialPort::OneStop);
     m_port.setFlowControl(QSerialPort::NoFlowControl);
-    if (!m_port.open(QIODevice::ReadOnly)) {
+    if (!m_port.open(QIODevice::ReadWrite)) {
         // onError() stays quiet for failed opens; this is the one place that
         // reports them, once per episode.
         if (!m_loggedOpenFailure) {
@@ -135,14 +138,37 @@ void ArduinoAnalogProvider::tryOpen()
     m_bytesSinceOpen = 0;
     m_lastGood.invalidate();
     m_openedAt.start();
+    // Only now, with the port in raw mode: until the first request the bridge
+    // sends nothing that a half-configured tty could echo or mangle.
+    sendRequest();
+    m_requestTimer.start();
     logLifecycle(QStringLiteral("Opened analog bridge on ") + name);
+}
+
+void ArduinoAnalogProvider::sendRequest()
+{
+    if (m_port.isOpen())
+        m_port.write(kRequest);
+}
+
+void ArduinoAnalogProvider::releasePort()
+{
+    if (!m_port.isOpen())
+        return;
+    // On an unplugged device clear() fails and emits errorOccurred() while the
+    // port is still open, which would re-enter onError() → closePort() forever.
+    const QSignalBlocker blocker(m_port);
+    // Don't let close() wait on requests a stuck device never took.
+    m_port.clear(QSerialPort::Output);
+    m_port.close();
 }
 
 void ArduinoAnalogProvider::closePort(const char *reason)
 {
+    m_requestTimer.stop();
     if (m_port.isOpen()) {
         logLifecycle(QStringLiteral("Closing analog bridge: ") + QLatin1String(reason));
-        m_port.close();
+        releasePort();
     }
     m_buffer.clear();
     setConnected(false);

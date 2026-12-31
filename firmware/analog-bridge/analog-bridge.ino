@@ -6,7 +6,13 @@
 // every scaling formula live in src/analog/analogscaling.h — keep them in
 // sync.
 //
-// Wire format, 115200 8N1, one line every 50 ms (20 Hz):
+// SILENT UNTIL ASKED — the sketch transmits nothing, banner included, until the
+// host sends '?', and stops again kRequestTimeoutMs after the last one. The
+// dash repeats it every 500 ms while it wants data. Don't add any output
+// outside that window: a Uno streaming while the Pi 3 B boots froze the whole
+// Pi (dashboard and WiFi).
+//
+// Wire format, 115200 8N1, one line every 50 ms (20 Hz) while requested:
 //
 //     A,<seq>,<vcc_mV>,<c0>,<c1>,<c2>,<c3>,<c4>,<c5>*<XX>\n
 //
@@ -16,8 +22,9 @@
 //           resolution and averaging over ~1 ms of noise
 //   XX      XOR of every byte from 'A' up to (not including) '*', 2 hex digits
 //
-// On reset it prints "#kab23-analog v1". Opening the serial port resets a
-// genuine Uno (DTR), so the Pi sees the banner on every connect.
+// When streaming starts it first prints "#kab23-analog v1". Opening the serial
+// port resets a genuine Uno (DTR), so the Pi sees the banner on every connect.
+// In a serial monitor, send '?' to get about 2 s of lines.
 //
 // Flash: Arduino IDE (Board: "Arduino Uno") or
 //   arduino-cli board list                      # find the Uno's port first
@@ -30,7 +37,8 @@
 // SIMULATION MODE — jumper D2 to GND (read at reset), or set FORCE_SIMULATION
 // to true. The analog pins are ignored and A0 replays a scripted E36 fuel
 // sequence (62 → 46.5 → 31 → 15.5 → 5 → 0 L, 50 s each, then 10 s open
-// sender, then repeat), encoded exactly as a 330 Ω pull-up wiring would read.
+// sender, then repeat; the sequence restarts each time streaming starts),
+// encoded exactly as a 330 Ω pull-up wiring would read.
 // This tests the USB serial link, the Pi's parser, the fuel model and the
 // gauge with nothing connected to the Uno. The banner then reads
 // "#kab23-analog v1 SIMULATION" and the on-board LED blinks once per second.
@@ -71,11 +79,16 @@ static const uint8_t  PINS[6]       = { A0, A1, A2, A3, A4, A5 };
 static const uint8_t  OVERSAMPLE    = 16;
 static const uint16_t PERIOD_MS     = 50;
 
+static const char     REQUEST_BYTE       = '?';   // keep in sync with the Pi side
+static const uint32_t kRequestTimeoutMs  = 2000;
+
 static uint16_t seq = 0;
 static uint32_t nextAt = 0;
 static bool     simulate = false;
 static uint8_t  simStep = 0;
 static uint32_t simStepStartedAt = 0;
+static bool     streaming = false;
+static uint32_t lastRequestAt = 0;
 
 static uint16_t readVccMv()
 {
@@ -116,17 +129,39 @@ void setup()
     delay(5);
     simulate = FORCE_SIMULATION || digitalRead(SIM_JUMPER_PIN) == LOW;
 
-    Serial.begin(115200);
+    Serial.begin(115200); // nothing is printed until the host asks
+}
+
+static void startStreaming(uint32_t now)
+{
+    streaming = true;
+    nextAt = now;
     Serial.println(simulate ? F("#kab23-analog v1 SIMULATION") : F("#kab23-analog v1"));
-    nextAt = millis();
-    simStepStartedAt = nextAt;
-    if (simulate)
+    if (simulate) {
+        simStep = 0;
+        simStepStartedAt = now;
         announceSimStep();
+    }
 }
 
 void loop()
 {
     const uint32_t now = millis();
+    if (simulate)
+        digitalWrite(LED_BUILTIN, (now / 500) % 2);
+
+    while (Serial.available() > 0) {
+        if (Serial.read() != REQUEST_BYTE)
+            continue;
+        lastRequestAt = now;
+        if (!streaming)
+            startStreaming(now);
+    }
+    if (streaming && now - lastRequestAt > kRequestTimeoutMs)
+        streaming = false;
+    if (!streaming)
+        return;
+
     if (static_cast<int32_t>(now - nextAt) < 0)
         return;
     nextAt += PERIOD_MS;
@@ -144,7 +179,6 @@ void loop()
         c[0] = SIM_STEPS[simStep].counts;
         for (uint8_t i = 1; i < 6; ++i)
             c[i] = 0;
-        digitalWrite(LED_BUILTIN, (now / 500) % 2);
     } else {
         for (uint8_t i = 0; i < 6; ++i)
             c[i] = readChannel(PINS[i]);

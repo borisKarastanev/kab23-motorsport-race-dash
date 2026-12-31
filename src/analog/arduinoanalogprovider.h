@@ -20,6 +20,11 @@
 //      ID alone: the USB2CANFD CAN adapter is a ttyACM device, and newer WCH
 //      chips (CH343/CH9102) enumerate as ttyACM too.
 //
+// The bridge firmware stays silent until asked: while the port is open we send
+// kRequest every kRequestMs, and it stops streaming when the requests stop.
+// Without that, a Uno transmitting during boot froze the whole Pi 3 B.
+// (Older firmware ignores the request and streams regardless.)
+//
 // The port is opened on the main thread with QSerialPort's async I/O; at
 // 20 lines/s there is nothing worth a worker thread. `connected` means
 // "well-formed frames are arriving", not "the port is open". A port that
@@ -43,11 +48,13 @@ private slots:
     void onReadyRead();
     void onError(QSerialPort::SerialPortError error);
     void onWatchdog();
+    void sendRequest();
 
 private:
     bool    active() const { return m_running && m_enabled; }
     QString resolvePortName() const;
     void    closePort(const char *reason);
+    void    releasePort();                  // flush + close, no signals, no logging
     void    scheduleRetry();
     void    setConnected(bool c);
     void    resetEpisode();                 // fast retries + fresh warnings again
@@ -60,11 +67,14 @@ private:
     static constexpr int kStuckMs       = 4000; // open, no good frame this long → say why, close, retry
     static constexpr int kMaxBufferSize = 4096;
     static constexpr int kMaxLoggedBadLines = 5; // per open, so a wrong device can't flood the log
+    static constexpr int kRequestMs     = 500;  // firmware gives up after 2000 without one
+    static constexpr const char *kRequest = "?\n";
 
     QString       m_portOverride;
     QSerialPort   m_port;
     QTimer        m_reopenTimer;
     QTimer        m_watchdog;
+    QTimer        m_requestTimer; // runs while the port is open
     QElapsedTimer m_lastGood;   // last valid frame on the current open
     QElapsedTimer m_openedAt;
     QByteArray    m_buffer;

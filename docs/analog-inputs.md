@@ -81,8 +81,18 @@ arduino-cli compile --fqbn arduino:avr:uno firmware/analog-bridge
 arduino-cli upload  --fqbn arduino:avr:uno -p <port> firmware/analog-bridge
 ```
 
-To check it, open a serial monitor at 115200 baud. You should see
-`#kab23-analog v1`, then 20 lines a second like `A,12,4987,936,0,0,0,0,0*4C`.
+To check it, open a serial monitor at 115200 baud and send `?`. You should see
+`#kab23-analog v1`, then lines like `A,12,4987,936,0,0,0,0,0*4C` at 20 a second
+for about 2 s. Send `?` again for more.
+
+**The bridge is silent until asked.** The dash sends `?` every 500 ms while it
+is reading, and the sketch stops 2 s after the last one. With older firmware,
+which streamed from power-on, a cold boot with the Uno plugged in froze the
+whole Pi 3 B, WiFi included. Holding the Uno's `RESET` to `GND` during boot
+avoided it, which pointed to the data sent at boot; the exact USB or kernel
+mechanism is not known. **A Uno flashed with older firmware must be re-flashed.**
+The new firmware sends nothing to an older dash, so update the dash first: the
+new dash also reads the old firmware.
 
 **Bandgap calibration (cluster mode only).** The 1.1 V reference used to
 measure the 5 V rail varies by up to ±10 % between chips. Measure the 5V pin
@@ -91,6 +101,9 @@ with a multimeter (Vm) and read `vcc_mV` (the third field) from the stream
 Pull-up mode doesn't need this.
 
 ## 4. On the Pi
+
+The car's device is a **Raspberry Pi 3 Model B**: its USB ports and Ethernet share
+one `dwc_otg` controller, unlike a Pi 4.
 
 `install.sh` does all of this; it is listed here for reference.
 

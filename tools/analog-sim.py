@@ -14,16 +14,21 @@ constants plus margin) and the expected sender ohms / volts / ADC counts are
 printed, so the dash reading can be checked against them. Mirrors the
 conversions in src/analog/analogscaling.h — keep the two in sync.
 
+Like the firmware, it sends nothing until the host asks with '?', and stops
+2 s after the last request.
+
 --table-only prints the level -> electrical table and exits (no pty).
 """
 import argparse
 import os
+import select
 import sys
 import time
 
 FULL_SCALE = 1024 * 16
 MAX_COUNT = 1023 * 16
 CHANNELS = 6
+REQUEST_TIMEOUT_S = 2.0
 
 DEFAULT_PULLUP_TABLE = "20:0, 520:1"
 DEFAULT_CLUSTER_TABLE = "0.20:0, 1.33:0.25, 2.20:0.5, 2.95:0.75, 3.53:1"
@@ -74,6 +79,14 @@ def encode_line(seq, vcc_mv, counts):
     return "%s*%02X\r\n" % (body, cs)
 
 
+def wait_for_request(master, last_request, timeout):
+    """Waits up to `timeout` for input; returns the time of the last '?' seen."""
+    if select.select([master], [], [], timeout)[0]:
+        if b"?" in os.read(master, 256):
+            return time.monotonic()
+    return last_request
+
+
 def print_table(levels, args):
     print("mode=%s capacity=%.1f L pullup=%.0f ohm vcc=%d mV channel=A%d"
           % (args.mode, args.capacity, args.pullup, args.vcc, args.channel))
@@ -107,9 +120,10 @@ def main():
     master, slave = os.openpty()
     print("PTY: %s" % os.ttyname(slave), flush=True)
     print("Run: DASH_ANALOG_PORT=%s ./bmw-e46-dash --mock" % os.ttyname(slave), flush=True)
-    os.write(master, b"#kab23-analog v1\r\n")
 
     seq = 0
+    last_request = None
+    streaming = False
     try:
         while True:
             for liters in levels:
@@ -123,13 +137,17 @@ def main():
                       flush=True)
                 end = time.monotonic() + args.hold
                 while time.monotonic() < end:
-                    frame = [0] * CHANNELS
-                    frame[args.channel] = counts
-                    try:
+                    last_request = wait_for_request(master, last_request, 0)
+                    asked = (last_request is not None
+                             and time.monotonic() - last_request <= REQUEST_TIMEOUT_S)
+                    if asked:
+                        frame = [0] * CHANNELS
+                        frame[args.channel] = counts
+                        if not streaming:
+                            os.write(master, b"#kab23-analog v1\r\n")
                         os.write(master, encode_line(seq, args.vcc, frame).encode("ascii"))
-                    except OSError:
-                        pass  # nobody has the slave open yet; keep pacing
-                    seq += 1
+                        seq += 1
+                    streaming = asked
                     time.sleep(0.05)
             if not args.loop:
                 break

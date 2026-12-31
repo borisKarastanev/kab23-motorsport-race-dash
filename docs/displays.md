@@ -23,8 +23,8 @@ Reboot afterwards. The choice is remembered: in-app updates don't change it.
   before running `install.sh`, which detects the port in use.
 - **Touch and power:** the panel's Micro-USB to a Pi USB port. Touch needs no
   driver.
-- **Power budget:** the panel is specified at up to 1.2 A, about what all of a
-  Pi 4's USB ports can supply together, and the CAN adapter and the Uno share
+- **Power budget:** the panel is specified at up to 1.2 A, about what all of the
+  USB ports of a Pi 3 B (the car's device) or a Pi 4 can supply together, and the CAN adapter and the Uno share
   that. If `vcgencmd get_throttled` isn't `0x0` or touch is unreliable, give
   the panel its own 5 V supply while keeping the USB data connection to the Pi.
 - **Brightness:** the control on the back of the panel. Settings → Display has
